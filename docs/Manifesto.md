@@ -45,6 +45,7 @@ Preparation is the responsibility of the project owner/architect, optionally usi
 | Repositories and environment | Prepared source baselines, reference locations and ready development tools |
 | PoC conclusions | Approved decisions, reusable code, model artifacts, fixtures and evidence where needed |
 | Language settings | Documentation and communication languages |
+| Agent roles and skills | Enabled roles, their responsibilities, approved project skill references and model choices |
 
 These are logical source roles, not mandatory filenames. Existing documents may satisfy multiple roles. Use one authoritative source per decision, concise modular documents and relevant references, not duplicated instructions or revision diaries. These documentation requirements apply to Task Plan Execution; they are not a prerequisite checklist for every Work Request.
 
@@ -60,6 +61,10 @@ A Work Request requires only an accessible project repository, the owner's natur
 Read-only work starts from the current project context and the owner's natural-language request. Read-only investigation of existing software, including non-destructive diagnostics within approved access, is in scope. Findings distinguish observed evidence, hypotheses and solution options. The owner can redirect further investigation before any source change. A known, explicitly authorized correction may proceed directly to implementation; a problem description or request to investigate is not implementation authorization. An investigation may end with findings alone.
 
 Once the owner approves a solution, translate only the affected work into the simplest executable task or tasks. Do not require a full project plan, a separate Work Request scheduler or an artificial implementation task for a discussion. The request and relevant agreed decisions provide the work scope and acceptance intent; no separate planning document is required. Both workflows share applicable existing project standards, execution, review, acceptance, records and reporting.
+
+Both workflows use a project agent and skill configuration established at handoff. Declare enabled agent roles, their responsibilities and limits, model choices, applicable skill references and execution contexts. The Factory supplies a small default role/skill catalog; the owner can accept it or select project-specific additions. A Work Request may use these defaults without a separate agent document or complete task plan.
+
+A role defines what the agent does; a skill supplies relevant working knowledge or a procedure. Project-provided skills are explicit, accessible references, assigned only to roles or work that need them. Do not invent roles, load every skill for every session, or use a skill to grant tools, credentials or write scope. Agent and skill configuration is separate from execution authority.
 
 External preparation is not Factory execution: do not fabricate task completion or acceptance records for it. Missing prerequisites block affected work with a clear owner action; independent authorized work may continue.
 
