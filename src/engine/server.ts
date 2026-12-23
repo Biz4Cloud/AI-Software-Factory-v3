@@ -4,6 +4,8 @@ import { Store } from './store.js';
 import { clearEndpoint, portFor, publishEndpoint, type Endpoint } from './home.js';
 import { Domain, type Workflow, type Attempt, type Task } from '../domain/index.js';
 import { ProjectConfigStore } from '../project/config.js';
+import { Scheduler } from './scheduler.js';
+import { TaskMcp } from '../mcp/task.js';
 import { VERSION, type RuntimeStatus } from '../contracts/runtime.js';
 
 export interface Engine {
@@ -49,10 +51,16 @@ export async function serve(home: string): Promise<Engine> {
   let store: Store | undefined;
   let domain: Domain | undefined;
   let project: ProjectConfigStore | undefined;
+  let scheduler: Scheduler | undefined;
+  let mcp: TaskMcp | undefined;
   let runId: number | undefined;
   let stopping: Promise<void> | undefined;
   const result = (): RuntimeStatus => ({ state: status, version: VERSION, dataHome: home, pid: process.pid, startedAt: address.startedAt, now: new Date().toISOString() });
   const server = createServer((req, res) => {
+    if(req.url==='/mcp'){
+      if(status!=='RUNNING'||!mcp){json(res,503,{ok:false,error:{code:'NOT_RUNNING',message:'Engine is not ready'}});return;}
+      void mcp.handle(req,res);return;
+    }
     if (!authenticated(req.headers.authorization, address.token)) {
       json(res, 401, { ok: false, error: { code: 'UNAUTHORIZED', message: 'Invalid session' } });
       return;
@@ -74,6 +82,9 @@ export async function serve(home: string): Promise<Engine> {
           try{output=project!.dispatch(command,input);store!.db.exec('COMMIT');}
           catch(e){store!.db.exec('ROLLBACK');throw e;}
         }else if(command.startsWith('project.'))output=project!.dispatch(command,input);
+        else if(command.startsWith('scheduler.'))output=scheduler!.dispatch(command,input);
+        else if(['attempt.create','attempt.start','attempt.finish','task.start','task.submit','task.review','task.check','task.delivery'].includes(command))throw new Error('Operation is engine-supervised; use workflow and scheduler commands');
+        else if(command==='task.accept'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&scheduler!.blockingIssues(domain.get<Task>('task',input.id)).length)throw new Error('Resolve applicable semantic blockers first');
         else if(command==='task.create'&&project!.get().policy.requireOwnerAcceptance&&input&&typeof input==='object'&&!('parentId' in input))output=domain.execute(command,{...input,humanAcceptance:true});
         else if(command==='task.edit'&&project!.get().policy.requireOwnerAcceptance&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&!domain.get<Task>('task',input.id).parentId&&'patch' in input&&input.patch&&typeof input.patch==='object')output=domain.execute(command,{...input,patch:{...input.patch,humanAcceptance:true}});
         else output=domain.execute(command, input);
@@ -133,6 +144,8 @@ export async function serve(home: string): Promise<Engine> {
       d.revalidateConfiguration(ids,authorization.reason,after.policy.requireOwnerAcceptance);
       return true;
     }});
+    scheduler=new Scheduler(domain,project);
+    mcp=new TaskMcp(scheduler);
     runId = store.beginRun(process.pid, address.startedAt);
     status = 'RUNNING';
     await publishEndpoint(home, address);

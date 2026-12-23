@@ -45,5 +45,7 @@ test('domain command survives actual runtime restart', async () => {
     await run('runtime','stop');
     await run('runtime','start');
     assert.equal((await command('workflow.get',{id:w.id})).title,'Persistence check');
+    assert.deepEqual((await command('scheduler.status',{})).reservations,[]);
+    await assert.rejects(run('command','attempt.start','--json','{"id":"unknown"}'), e=>/engine-supervised/.test(e.stdout));
   } finally { await run('runtime','stop').catch(()=>{}); await rm(home,{recursive:true,force:true}); }
 });

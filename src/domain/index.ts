@@ -484,7 +484,10 @@ export class Domain {
             if(t.status!=='IN_PROGRESS')fail('INVALID_STATE','Assistance requires in-progress task');
             const eligibility=this.eligibility(t.id);
             if(eligibility.reasons.some(r=>['APPROVAL_REQUIRED','WORKFLOW_NOT_ACTIVE','DEPENDENCY','OWNER_DECISION','PARENT_TERMINAL'].includes(r.code)))fail('NOT_ELIGIBLE','Assistance prerequisites are not satisfied');
-          } else if(a.kind==='verification'&&(t.status!=='IN_REVIEW'||a.submissionId!==t.submissionId))fail('INVALID_STATE','Verification requires submitted candidate');
+          } else if(a.kind==='verification'){
+            if(t.status!=='IN_REVIEW'||a.submissionId!==t.submissionId)fail('INVALID_STATE','Verification requires submitted candidate');
+            if(this.eligibility(t.id).reasons.some(r=>['APPROVAL_REQUIRED','WORKFLOW_NOT_ACTIVE','DEPENDENCY','OWNER_DECISION','PARENT_TERMINAL','PARENT_APPROVAL_REQUIRED'].includes(r.code)))fail('NOT_ELIGIBLE','Verification prerequisites are not satisfied');
+          }
         }
         if(a.kind==='coordination'&&this.attempts(w.id).some(o=>o.kind==='coordination'&&o.status==='RUNNING'))fail('COORDINATOR_BUSY','One coordinator session at a time');
         a.status='RUNNING';a.startedAt=now();this.put('attempt',a);this.event(w.id,'attempt.started',{attemptId:a.id,taskId:a.taskId});return a;

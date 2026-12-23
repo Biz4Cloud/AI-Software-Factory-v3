@@ -1,0 +1,227 @@
+import { randomUUID } from 'node:crypto';
+import { Domain, type Attempt, type Task, type Workflow, type AttemptKind } from '../domain/index.js';
+import { type ProjectConfigStore } from '../project/config.js';
+import { Reservations, conflicting, normalizePath, type Reservation, type WritePath } from './reservations.js';
+
+type Obj = Record<string, unknown>;
+type Waiting = { code: string; detail?: string };
+type Intent = Omit<Reservation, 'attemptId'> & { context?: unknown; desiredResult?: string; issueId?: string; continuation?: unknown };
+type SemanticIssue = { id: string; workflowId:string; taskId?:string; category:string; description:string; status:'PENDING'|'RESOLVED'|'BLOCKED'; attemptId?:string; tries:number; resolution?:unknown; reason?:string };
+type Report = { id:string; attemptId:string; workflowId:string; taskId?:string; action:string; content:Obj; createdAt:string };
+const object=(v:unknown):Obj=>{ if(!v||typeof v!=='object'||Array.isArray(v))throw Error('Expected object');return v as Obj; };
+const str=(v:unknown,k:string)=>{if(typeof v!=='string'||!v.trim()) throw Error(k+' is required'); return v;};
+const worker=(a:Attempt)=>!['planning','coordination'].includes(a.kind);
+const isWriting=(a:Attempt)=>['implementation','assistance'].includes(a.kind);
+const active=(a:Attempt)=>a.status==='QUEUED'||a.status==='RUNNING';
+const parse=<T>(row:Record<string,unknown>):T=>JSON.parse(String(row.body)) as T;
+const roleFor=(kind:AttemptKind,role:string)=>kind==='planning'?role==='planning':kind==='coordination'?role==='coordinator':kind==='verification'?['code-review','test-qa','security-review'].includes(role):kind==='investigation'?['development','devops','planning','test-qa','security-review'].includes(role):kind==='assistance'?['development','devops','code-review','test-qa','security-review'].includes(role):['development','devops'].includes(role);
+
+/** One synchronous scheduler on the engine's writer. No process launch or filesystem scan here. */
+export class Scheduler {
+ readonly reservations:Reservations;
+ constructor(readonly domain:Domain, readonly project:ProjectConfigStore){
+  this.reservations=new Reservations(domain.db);
+  domain.db.exec(`CREATE TABLE IF NOT EXISTS scheduler_intents (id TEXT PRIMARY KEY,body TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS scheduler_issues (id TEXT PRIMARY KEY,body TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS scheduler_reports (id TEXT PRIMARY KEY,body TEXT NOT NULL);`);
+ }
+ private store(table:'scheduler_intents'|'scheduler_issues'|'scheduler_reports',id:string,value:unknown){
+  this.domain.db.prepare('INSERT INTO '+table+' VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(id,JSON.stringify(value));
+ }
+ private read<T>(table:'scheduler_intents'|'scheduler_issues'|'scheduler_reports',id:string):T|undefined {
+  const row=this.domain.db.prepare('SELECT body FROM '+table+' WHERE id=?').get(id);return row&&parse<T>(row);
+ }
+ private all<T>(table:'scheduler_issues'|'scheduler_reports'):T[]{return this.domain.db.prepare('SELECT body FROM '+table+' ORDER BY rowid').all().map(parse<T>);}
+ issues(){return this.all<SemanticIssue>('scheduler_issues');}
+ blockingIssues(t:Task){return this.issues().filter(i=>i.workflowId===t.workflowId&&i.status!=='RESOLVED'&&(!i.taskId||i.taskId===t.id||i.taskId===t.parentId||this.domain.list<Task>('task',{workflowId:t.workflowId}).some(c=>c.id===i.taskId&&c.parentId===t.id)));}
+ reports(attemptId?:string){return this.all<Report>('scheduler_reports').filter(r=>!attemptId||r.attemptId===attemptId);}
+ private validateIntent(task:Task|undefined,raw:unknown,defaults:Intent):Intent {
+  const a=raw===undefined?{}:object(raw);
+  const paths=a.writes===undefined?defaults.writes:a.writes;
+  const resources=a.resources===undefined?defaults.resources:a.resources;
+  if(!Array.isArray(paths)||!Array.isArray(resources))throw Error('Writes/resources require arrays');
+  const writes:WritePath[]=paths.map(p=>{const w=object(p);return {repoId:str(w.repoId,'repoId'),path:normalizePath(str(w.path,'path'))};});
+  const rs=resources.map(r=>str(r,'resource'));
+  const repos=this.project.get().repositories;
+  for(const w of writes){
+   if(!repos.some(r=>r.id===w.repoId&&r.kind==='project'))throw Error('Unknown or reference-only write repository: '+w.repoId);
+   if(!task?.scope.writes.some(p=>{const root=normalizePath(p.path);return p.repoId===w.repoId&&(!root||w.path===root||w.path.startsWith(root+'/'));}))throw Error('Write exceeds approved task scope');
+  }
+  if(rs.some(r=>!task?.scope.resources.includes(r)))throw Error('Resource reservation exceeds declared task scope');
+  return {...defaults,writes,resources:[...new Set(rs)],context:a.context??defaults.context,desiredResult:typeof a.desiredResult==='string'?a.desiredResult:defaults.desiredResult,continuation:a.continuation??defaults.continuation};
+ }
+ intent(a:Attempt):Intent {
+  const saved=this.read<Intent>('scheduler_intents',a.id);
+  if(saved)return saved;
+  const task=a.taskId?this.domain.get<Task>('task',a.taskId):undefined;
+  const d:Intent={writes:a.kind==='implementation'?task?.scope.writes??[]:[],resources:a.kind==='implementation'?task?.scope.resources??[]:[]};
+  return this.validateIntent(task,undefined,d);
+ }
+ queue(input:unknown):Attempt {
+  const p=object(input);
+  const profile=this.project.snapshotProfile(str(p.profileId,'profileId'));
+  const kind=str(p.kind,'kind') as AttemptKind;
+  if(!roleFor(kind,profile.role))throw Error('Profile role cannot execute '+kind);
+  const task=p.taskId?this.domain.get<Task>('task',str(p.taskId,'taskId')):undefined;
+  const d:Intent={writes:kind==='implementation'?task?.scope.writes??[]:[],resources:kind==='implementation'?task?.scope.resources??[]:[]};
+  const intent=this.validateIntent(task,p.intent,d);
+  if((!['implementation','assistance'].includes(kind)||!['development','devops'].includes(profile.role))&&intent.writes.length)throw Error('Non-writing role cannot declare source changes');
+  const a=this.domain.execute('attempt.create',p) as Attempt;
+  this.store('scheduler_intents',a.id,intent);
+  return a;
+ }
+ waiting(a:Attempt):Waiting[]{
+  if(a.status!=='QUEUED')return [{code:'NOT_QUEUED'}];
+  const w=this.domain.get<Workflow>('workflow',a.workflowId);
+  const reasons:Waiting[]=[];
+  if(a.kind==='planning'?['PAUSED','COMPLETED','CANCELLED'].includes(w.status):w.status!=='ACTIVE')reasons.push({code:'WORKFLOW_NOT_ACTIVE',detail:w.status});
+  if(this.domain.list<Workflow>('workflow').some(x=>x.id!==w.id&&x.status==='ACTIVE'))reasons.push({code:'OTHER_WORKFLOW_ACTIVE'});
+  const running=this.domain.list<Attempt>('attempt').filter(x=>x.status==='RUNNING');
+  if(running.some(x=>x.workflowId!==w.id))reasons.push({code:'OTHER_WORKFLOW_UNSETTLED'});
+  try{const profile=this.project.snapshotProfile(a.profileId);if(!roleFor(a.kind,profile.role))reasons.push({code:'PROFILE_ROLE_MISMATCH'});if(profile.executionContext==='host'&&worker(a)&&a.kind!=='investigation'&&!this.project.get().policy.allowHostWork)reasons.push({code:'HOST_WORK_NOT_AUTHORIZED'});}
+  catch(e){reasons.push({code:'PROFILE_UNAVAILABLE',detail:String(e)});}
+  if(worker(a)&&running.filter(worker).length>=this.project.get().execution.capacity)reasons.push({code:'CAPACITY'});
+  if(a.kind==='coordination'&&running.some(x=>x.kind==='coordination'))reasons.push({code:'COORDINATOR_BUSY'});
+  if(a.taskId){
+   const t=this.domain.get<Task>('task',a.taskId);
+   if(a.kind==='implementation'){
+    reasons.push(...this.domain.eligibility(t.id,a.id).reasons);
+    for(const issue of this.blockingIssues(t))reasons.push({code:'SEMANTIC_ISSUE',detail:issue.id});
+   }
+   if(a.kind==='assistance'){
+    for(const issue of this.blockingIssues(t))reasons.push({code:'SEMANTIC_ISSUE',detail:issue.id});
+    if(t.status!=='IN_PROGRESS')reasons.push({code:'TASK_NOT_IN_PROGRESS'});
+    reasons.push(...this.domain.eligibility(t.id).reasons.filter(r=>['APPROVAL_REQUIRED','WORKFLOW_NOT_ACTIVE','DEPENDENCY','OWNER_DECISION','PARENT_TERMINAL'].includes(r.code)));
+   }
+   if(a.kind==='verification'){
+    for(const issue of this.blockingIssues(t))reasons.push({code:'SEMANTIC_ISSUE',detail:issue.id});
+    if(t.status!=='IN_REVIEW')reasons.push({code:'TASK_NOT_IN_REVIEW'});
+    reasons.push(...this.domain.eligibility(t.id).reasons.filter(r=>['APPROVAL_REQUIRED','WORKFLOW_NOT_ACTIVE','DEPENDENCY','OWNER_DECISION','PARENT_TERMINAL','PARENT_APPROVAL_REQUIRED'].includes(r.code)));
+   }
+  }
+  try{const i=this.intent(a);for(const hit of conflicting({attemptId:a.id,...i},this.reservations.list()))reasons.push({code:'RESOURCE_CONFLICT',detail:hit.attemptId+': '+hit.subject});}
+  catch(e){reasons.push({code:'INVALID_INTENT',detail:String(e)});}
+  return reasons;
+ }
+ /** Returns newly admitted attempts; caller immediately starts supervised processes. */
+ admit():Attempt[]{
+  const admitted:Attempt[]=[];
+  for(const a of this.domain.list<Attempt>('attempt').filter(x=>x.status==='QUEUED').sort((a,b)=>Number(b.kind==='assistance')-Number(a.kind==='assistance'))){
+   if(this.waiting(a).length)continue;
+   const intent=this.intent(a);
+   if(this.reservations.acquire({attemptId:a.id,...intent}).length)continue;
+   try { admitted.push(this.domain.execute('attempt.start',{id:a.id}) as Attempt); }
+   catch(e){this.reservations.release(a.id);this.report(a,'admission.error',{message:String(e)});}
+  }
+  return admitted;
+ }
+ /** Called by engine only after confirmed process settlement; never from MCP. */
+ settle(attemptId:string,outcome:'SUCCEEDED'|'FAILED'|'CANCELLED',reason?:string):Attempt{
+  const a=this.domain.execute('attempt.finish',{id:attemptId,outcome,reason}) as Attempt;
+  this.reservations.release(a.id);
+  for(const issue of this.issues().filter(i=>i.attemptId===a.id&&i.status==='PENDING')){
+   // A nonproductive exit is terminal until explicitly retried for a concrete reason.
+   issue.status='BLOCKED';issue.reason=reason??'Coordinator exited without recording issue resolution';this.store('scheduler_issues',issue.id,issue);
+  }
+  if(a.taskId&&outcome==='SUCCEEDED'){
+   const staged=this.reports(a.id).filter(r=>['submit','review','check'].includes(r.action));
+   for(const r of staged){
+    try{
+     if(r.action==='submit'){if(this.blockingIssues(this.domain.get<Task>('task',a.taskId)).length)throw Error('Resolve applicable semantic blockers before submission');this.domain.execute('task.submit',{...r.content,id:a.taskId});}
+     if(r.action==='review')this.domain.execute('task.review',{...r.content,id:a.taskId,attemptId:a.id});
+     if(r.action==='check')this.domain.execute('task.check',{...r.content,id:a.taskId});
+    }catch(e){this.report(a,'result.blocked',{reportId:r.id,message:String(e)});}
+   }
+  }
+  return a;
+ }
+ report(a:Attempt,action:string,content:Obj):Report{
+  const r:Report={id:randomUUID(),attemptId:a.id,workflowId:a.workflowId,taskId:a.taskId,action,content,createdAt:new Date().toISOString()};
+  this.store('scheduler_reports',r.id,r);return r;
+ }
+ declareIntent(a:Attempt,raw:unknown){
+  if(a.status!=='RUNNING'||!a.taskId)throw Error('Active task attempt required');
+  const p=object(raw),prior=this.intent(a);
+  const task=this.domain.get<Task>('task',a.taskId);
+  const added=this.validateIntent(task,{writes:p.writes??[],resources:p.resources??[]},{writes:[],resources:[]});
+  const profile=this.project.getProfile(a.profileId);
+  if(added.writes.length&&(!isWriting(a)||!['development','devops'].includes(profile.role)))throw Error('Non-writing attempt cannot reserve source writes');
+  const next:Intent={...prior,writes:[...new Map([...prior.writes,...added.writes].map(w=>[w.repoId+':'+normalizePath(w.path),w])).values()],resources:[...new Set([...prior.resources,...added.resources])]};
+  const conflicts=this.reservations.acquire({attemptId:a.id,...next});
+  if(conflicts.length)return {acquired:false,conflicts};
+  this.store('scheduler_intents',a.id,next);
+  return {acquired:true,intent:next};
+ }
+ requestAssistance(a:Attempt,raw:unknown):Attempt {
+  if(a.status!=='RUNNING'||!isWriting(a)||!a.taskId)throw Error('Active implementation/assistance required');
+  const p=object(raw);
+  return this.queue({workflowId:a.workflowId,taskId:a.taskId,profileId:str(p.profileId,'profileId'),kind:'assistance',requesterAttemptId:a.id,intent:{writes:p.writes??[],resources:p.resources??[],context:p.context,desiredResult:str(p.desiredResult,'desiredResult')}});
+ }
+ issue(a:Attempt,raw:unknown):SemanticIssue{
+  const p=object(raw),category=str(p.category,'category'),description=str(p.description,'description');
+  const existing=this.issues().find(i=>i.workflowId===a.workflowId&&i.taskId===a.taskId&&i.category===category&&i.status!=='RESOLVED'&&i.description===description);
+  if(existing)return existing;
+  const i:SemanticIssue={id:randomUUID(),workflowId:a.workflowId,taskId:a.taskId,category,description,status:'PENDING',tries:0};
+  this.store('scheduler_issues',i.id,i);return i;
+ }
+ /** Queue only unresolved semantic work and first eligible primary attempts. Explicit retries are separate. */
+ schedule():Attempt[]{
+  for(const w of this.domain.list<Workflow>('workflow').filter(x=>x.status==='ACTIVE')){
+   for(const t of this.domain.list<Task>('task',{workflowId:w.id})){
+    if(this.domain.eligibility(t.id).state!=='READY')continue;
+    const attempts=this.domain.list<Attempt>('attempt',{taskId:t.id});
+    const previous=attempts.filter(a=>a.kind==='implementation').at(-1);
+    const events=this.domain.execute('event.list',{workflowId:w.id,taskId:t.id}) as {id:string;name:string;createdAt:string}[];
+    const correction=events.findLast(e=>['task.reopened','task.revalidated','task.invalidated','task.configurationRevalidated'].includes(e.name));
+    const helpers=previous?attempts.filter(a=>a.requesterAttemptId===previous.id):[];
+    const continuation=previous&&this.reports(previous.id).findLast(r=>r.action==='report_continuation');
+    const canResume=previous&&previous.status==='CANCELLED'&&continuation&&helpers.length>0&&helpers.every(a=>a.status==='SUCCEEDED'&&this.reports(a.id).some(r=>r.action==='report_assistance_result'));
+    const trigger=canResume?'continuation:'+previous.id:correction?.id;
+    if(previous&&(!trigger||attempts.some(a=>(a.details as Obj|undefined)?.triggerId===trigger)))continue;
+    if(helpers.some(active))continue;
+    try{this.queue({workflowId:w.id,taskId:t.id,profileId:t.primaryAgent,kind:'implementation',details:{triggerId:trigger},intent:canResume?{continuation:{prior:continuation.content,assistance:helpers.flatMap(a=>this.reports(a.id).filter(r=>r.action==='report_assistance_result'))}}:undefined});}catch{/* visible through taskWaiting */}
+   }
+   for(const i of this.issues().filter(x=>x.workflowId===w.id&&x.status==='PENDING'&&!x.attemptId)){
+    const profile=this.project.listProfiles().find(p=>p.enabled&&p.role==='coordinator');
+    if(!profile){i.status='BLOCKED';i.reason='No enabled coordinator profile';this.store('scheduler_issues',i.id,i);continue;}
+    const a=this.queue({workflowId:w.id,taskId:i.taskId,profileId:profile.id,kind:'coordination'});
+    i.attemptId=a.id;i.tries++;this.store('scheduler_issues',i.id,i);
+   }
+  }
+  return this.admit();
+ }
+ resolveIssue(a:Attempt,raw:unknown){
+  const p=object(raw),i=this.read<SemanticIssue>('scheduler_issues',str(p.id,'id'));
+  if(!i||i.attemptId!==a.id||a.kind!=='coordination'||a.status!=='RUNNING'||i.status!=='PENDING')throw Error('Not assigned pending issue');
+  i.resolution=str(p.resolution,'resolution');i.status='RESOLVED';this.store('scheduler_issues',i.id,i);return i;
+ }
+ retryIssue(id:string,reason:string){
+  const i=this.read<SemanticIssue>('scheduler_issues',id);
+  if(!i||i.status!=='BLOCKED')throw Error('Blocked issue required');
+  const profile=this.project.listProfiles().find(p=>p.enabled&&p.role==='coordinator');
+  if(!profile||i.tries>=1+Math.min(profile.limits.maxRetries,this.project.get().execution.maxRetries))throw Error('Coordinator retry limit reached; operator resolution required');
+  i.reason=str(reason,'retry reason');i.status='PENDING';delete i.attemptId;this.store('scheduler_issues',i.id,i);return i;
+ }
+ taskWaiting(t:Task){
+  const eligibility=this.domain.eligibility(t.id);
+  const attempts=this.domain.list<Attempt>('attempt',{taskId:t.id});
+  const queued=attempts.filter(a=>a.status==='QUEUED');
+  const reasons=[...eligibility.reasons,...queued.flatMap(a=>this.waiting(a))];
+  for(const issue of this.blockingIssues(t))reasons.push({code:'SEMANTIC_ISSUE',detail:issue.id});
+  if(eligibility.state==='READY'){
+   try {this.project.snapshotProfile(t.primaryAgent);}catch(e){reasons.push({code:'PROFILE_UNAVAILABLE',detail:String(e)});}
+   if(attempts.some(a=>a.kind==='implementation')&&!attempts.some(a=>a.kind==='implementation'&&active(a)))reasons.push({code:'CONTINUATION_REQUIRED',detail:'Prior attempt settled without submission or re-admission'});
+  }
+  return {...eligibility,state:reasons.some(r=>r.code==='PROFILE_UNAVAILABLE'||r.code==='CONTINUATION_REQUIRED'||r.code==='HOST_WORK_NOT_AUTHORIZED'||r.code==='SEMANTIC_ISSUE')?'BLOCKED':eligibility.state==='READY'&&reasons.length?'WAITING':eligibility.state,reasons};
+ }
+ dispatch(command:string,raw:unknown={}):unknown{
+  const p=object(raw);
+  switch(command){
+   case 'scheduler.queue':return this.queue(p);
+   case 'scheduler.status':return {attempts:this.domain.list<Attempt>('attempt').filter(a=>a.status==='QUEUED').map(a=>({id:a.id,reasons:this.waiting(a)})),tasks:this.domain.list<Task>('task').map(t=>this.taskWaiting(t)),reservations:this.reservations.list(),issues:this.issues()};
+   case 'scheduler.reports':return this.reports(typeof p.attemptId==='string'?p.attemptId:undefined);
+   case 'scheduler.retryIssue':return this.retryIssue(str(p.id,'id'),str(p.reason,'reason'));
+   default:throw Error('Unknown scheduler command');
+  }
+ }
+}

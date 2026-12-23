@@ -1,0 +1,124 @@
+import { randomBytes } from 'node:crypto';
+import type { IncomingMessage,ServerResponse } from 'node:http';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { CallToolRequestSchema,ListToolsRequestSchema,type Tool } from '@modelcontextprotocol/sdk/types.js';
+import { type Attempt,type Task } from '../domain/index.js';
+import { Scheduler } from '../engine/scheduler.js';
+
+const string={type:'string'} as const;
+const anything={};
+const array={type:'array'} as const;
+function tool(name:string,description:string,properties:Record<string,object>={},required:string[]=[]):Tool{
+ return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}};
+}
+const tools:Tool[]=[
+ tool('read_work','Read your assigned context, task, decisions and relevant evidence'),
+ tool('report_progress','Record bounded progress or findings',{message:string,evidence:anything},['message']),
+ tool('declare_intent','Extend intended writes/resources within approved scope before conflicting work begins',{writes:array,resources:array}),
+ tool('request_assistance','Request an enabled specialist on the same task; no new task',{profileId:string,desiredResult:string,context:anything,writes:array,resources:array},['profileId','desiredResult']),
+ tool('request_decision','Ask owner a concrete decision on current subject',{question:string,options:array,recommendation:string,evidence:anything},['question']),
+ tool('report_blocker','Record semantic ambiguity, unresolved conflict or decomposition need',{category:string,description:string},['category','description']),
+ tool('propose_work','Record a proposed plan, decomposition or amendment, not approval',{proposal:anything,reason:string},['proposal','reason']),
+ tool('resolve_issue','Record concrete resolution of your assigned semantic issue',{id:string,resolution:string},['id','resolution']),
+ tool('submit_candidate','Stage candidate for submission after contributing processes settle',{outcome:string,baseline:anything,changes:anything,evidence:anything,limitations:anything},['outcome']),
+ tool('submit_review','Stage independent review result for current candidate',{submissionId:string,result:string,findings:anything},['submissionId','result']),
+ tool('submit_check','Stage criterion result for current candidate',{submissionId:string,criterionId:string,result:string,evidence:anything},['submissionId','criterionId','result']),
+ tool('report_continuation','Report work completed, outstanding work, paths, evidence and reason; does not terminate process',{completed:string,outstanding:string,paths:array,evidence:anything,reason:string},['completed','outstanding','reason']),
+ tool('report_assistance_result','Return specialist findings/changes to the requester',{result:string,evidence:anything},['result']),
+];
+type Obj=Record<string,unknown>;
+const writing=(a:Attempt)=>['implementation','assistance'].includes(a.kind);
+const permitted=(name:string,a:Attempt)=>name==='request_assistance'||name==='report_continuation'?writing(a)||name==='report_continuation':
+ name==='submit_candidate'?a.kind==='implementation':
+ ['submit_review','submit_check'].includes(name)?a.kind==='verification':
+ name==='report_assistance_result'?a.kind==='assistance':
+ name==='resolve_issue'?a.kind==='coordination':
+ name==='propose_work'?['planning','coordination','investigation'].includes(a.kind):true;
+const fail=(res:ServerResponse,status:number,message:string)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({jsonrpc:'2.0',id:null,error:{code:-32000,message}}));};
+export class TaskMcp{
+ private credentials=new Map<string,{attemptId:string;expiresAt:number}>();
+ constructor(readonly scheduler:Scheduler){}
+ /** Server-owned session secrets are never stored in task definitions or reported as evidence. */
+ issueCredential(attemptId:string,ttlMs:number):string{
+  const a=this.scheduler.domain.get<Attempt>('attempt',attemptId);
+  if(a.status!=='RUNNING'||!Number.isFinite(ttlMs)||ttlMs<=0)throw Error('Credential requires active attempt and positive expiry');
+  const token=randomBytes(32).toString('base64url');this.credentials.set(token,{attemptId,expiresAt:Date.now()+ttlMs});return token;
+ }
+ revoke(attemptId:string){for(const [token,c] of this.credentials)if(c.attemptId===attemptId)this.credentials.delete(token);}
+ private authenticate(auth:string|undefined):Attempt|undefined{
+  if(!auth?.startsWith('Bearer '))return;
+  const token=auth.slice(7),c=this.credentials.get(token);
+  if(!c)return;
+  if(c.expiresAt<=Date.now()){this.credentials.delete(token);return;}
+  const a=this.scheduler.domain.get<Attempt>('attempt',c.attemptId);
+  if(a.status!=='RUNNING'){this.revoke(a.id);return;}
+  return a;
+ }
+ private call(a:Attempt,name:string,p:Obj){
+  // Re-read identity immediately before mutation, including after HTTP request-body handling.
+  a=this.scheduler.domain.get<Attempt>('attempt',a.id);
+  if(a.status!=='RUNNING'||!permitted(name,a))throw Error('Attempt cannot perform this action');
+  const d=this.scheduler.domain;
+  switch(name){
+   case 'read_work':{
+    const task=a.taskId?d.get<Task>('task',a.taskId):undefined;
+    const project=this.scheduler.project.get();
+    return {attempt:a,workflow:d.execute('workflow.get',{id:a.workflowId}),task,intent:this.scheduler.intent(a),
+      project:{id:project.id,name:project.name,repositories:project.repositories,services:project.services,language:project.language},
+      profiles:project.profiles.filter(x=>x.enabled).map(({id,name,role,description})=>({id,name,role,description})),
+      decisions:d.execute('decision.list',{workflowId:a.workflowId}),
+      submissions:task?d.execute('submission.list',{taskId:task.id}):[],
+      issues:this.scheduler.issues().filter(i=>i.attemptId===a.id),
+      reports:task?this.scheduler.reports().filter(r=>r.taskId===task.id):this.scheduler.reports(a.id)};
+   }
+   case 'declare_intent':return this.scheduler.declareIntent(a,p);
+   case 'request_assistance':return this.scheduler.requestAssistance(a,p);
+   case 'request_decision':return d.execute('decision.create',{workflowId:a.workflowId,taskId:a.taskId,question:p.question,options:p.options,recommendation:p.recommendation,evidence:p.evidence});
+   case 'report_blocker':return this.scheduler.issue(a,p);
+   case 'resolve_issue':return this.scheduler.resolveIssue(a,p);
+   case 'report_progress':case 'report_continuation':case 'report_assistance_result':case 'propose_work':return this.scheduler.report(a,name,p);
+   case 'submit_candidate':{
+    if(this.scheduler.blockingIssues(d.get<Task>('task',a.taskId!)).length)throw Error('Resolve applicable semantic blockers before submission');
+    if(d.list<Attempt>('attempt',{taskId:a.taskId}).some(x=>x.id!==a.id&&['QUEUED','RUNNING'].includes(x.status)))throw Error('Settle contributing attempts before submission');
+    return this.scheduler.report(a,'submit',p);
+   }
+   case 'submit_review':return this.scheduler.report(a,'review',p);
+   case 'submit_check':return this.scheduler.report(a,'check',p);
+   default:throw Error('Unknown Task MCP operation');
+  }
+ }
+ /** Mount /mcp before owner-token handling. The owner token is not a session credential. */
+ async handle(req:IncomingMessage,res:ServerResponse):Promise<void>{
+  const a=this.authenticate(req.headers.authorization);
+  if(!a){fail(res,401,'Invalid or expired attempt credential');return;}
+  if(req.method!=='POST'){fail(res,405,'Method not allowed');return;}
+  try{
+   // Bound input before handing the already parsed request to the official SDK.
+   const chunks:Buffer[]=[];let length=0;
+   for await(const chunk of req){const data=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);length+=data.length;if(length>1024*1024){fail(res,413,'MCP body exceeds 1 MiB');return;}chunks.push(data);}
+   const body:unknown=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+   const server=new Server({name:'factory-task',version:'0.3.0'},{capabilities:{tools:{}}});
+   server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:tools.filter(t=>permitted(t.name,a))}));
+   server.setRequestHandler(CallToolRequestSchema,async request=>{
+    try{
+     const definition=tools.find(t=>t.name===request.params.name);
+     if(!definition)throw Error('Unknown Task MCP operation');
+     const args=request.params.arguments??{};
+     for(const key of Object.keys(args))if(!Object.hasOwn(definition.inputSchema.properties??{},key))throw Error('Unexpected field: '+key);
+     for(const key of definition.inputSchema.required??[])if(args[key]===undefined)throw Error('Required field: '+key);
+     for(const [key,value] of Object.entries(args)){
+      const type=(definition.inputSchema.properties?.[key] as {type?:string}|undefined)?.type;
+      if(type==='string'&&(typeof value!=='string'||!value.trim())||type==='array'&&!Array.isArray(value))throw Error('Invalid field: '+key);
+     }
+     const output=this.call(a,request.params.name,args);
+     return {content:[{type:'text' as const,text:JSON.stringify(output??null)}]};
+    }catch(e){return {isError:true,content:[{type:'text' as const,text:e instanceof Error?e.message:String(e)}]};}
+   });
+   const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
+   res.once('close',()=>void server.close().catch(()=>{}));
+   await server.connect(transport);
+   await transport.handleRequest(req,res,body);
+  }catch(e){if(!res.headersSent&&!res.destroyed)fail(res,400,e instanceof SyntaxError?'Invalid MCP JSON':'MCP request failed');}
+ }
+}
