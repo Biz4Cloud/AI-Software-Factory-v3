@@ -114,7 +114,7 @@ Coordinator sessions deal with semantic decisions: meaningful decomposition, unr
 
 ## Agent roles and skills
 
-Both Task Plan Execution and Work Request consume the same project agent/skill configuration at handoff. Built-in definitions give the owner a small default set of roles; only roles useful for the project or current work need to be enabled.
+Both Task Plan Execution and Work Request use the same project-local agent profiles. Factory ships a small collection of built-in role templates, including starter instructions and relevant default skills. At project setup, the owner selects templates and customizes copies for the project. The operator interface exposes the profiles for selection and editing; accepting defaults requires no separate handoff agent document. Only roles useful to the project or current work need to be enabled.
 
 | Role | Primary responsibility |
 |---|---|
@@ -128,9 +128,11 @@ Both Task Plan Execution and Work Request consume the same project agent/skill c
 
 A host executor is an authorized execution context, not a reason to create a separate subtask for every command. A suitably skilled role can perform read-only Work Request investigation without becoming a new mandatory investigation role. Agent sessions load only relevant role instructions, assigned skills and current task context.
 
-The project handoff declares role identity and responsibilities, allowed execution context, model selection (or defaults), applicable skill references, and any explicit limits. A skill describes reusable knowledge, a procedure, a project pattern or a reference example; it does not grant additional authority. Owner-provided skills and role additions are declared inputs, not automatically discovered executable plugins. Project templates/reference repositories can supply approved examples and skill documents.
+An agent template defines the role type and initial profile properties. A project copy contains an editable name, description, responsibilities/instructions, model, selected skills, tool preferences, execution context and limits. The owner can create additional profiles from a template, change every supported profile property and enable/disable profiles as needed. Engine-enforced functional role/capability rules and approved execution scope are not editable prompt text. Preserve built-in templates; changes to the project copy apply to subsequent launches, not an already running agent session.
 
-For a Work Request the owner can accept the built-in defaults without producing a new agent catalog document. Do not require every development or verification specialty for each task, and do not load unrelated instructions. The engine still enforces actual task scope, tool access, credentials and required verification regardless of role/skill text. Exact configuration fields and role assignment rules belong to the Execution Model.
+A skill describes reusable knowledge, a procedure, a project pattern or a reference example; it does not grant additional authority. Provide built-in starter skills; the owner may select, add or replace project skill references, including approved skill documents in reference repositories. Project-provided requirements may guide profile selection but need not duplicate the profile configuration in handoff. No automatically discovered executable plugins.
+
+A Work Request uses the same preselected profiles and requires no new agent catalog document. For either workflow, the engine selects only enabled appropriate profiles and relevant skills. If a necessary capability is missing, ask the owner to configure it rather than silently create a new profile. Do not require every development or verification specialty for each task, and do not load unrelated instructions. The engine still enforces actual task scope, tool access, credentials and required verification regardless of role/skill text. Exact configuration fields and role assignment rules belong to the Execution Model.
 
 ## 7. Execution environments and external services
 
