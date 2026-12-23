@@ -1,6 +1,6 @@
 # AI Software Factory — v0.3.0 Implementation Task Plan
 
-**Status:** Proposed autonomous implementation plan for owner review. Implements the approved [Manifesto](Manifesto.md), [Architecture](Architecture.md), [Task Model](TaskModel.md), [Execution Model](ExecutionModel.md) and [Operator Experience](OperatorExperience.md). Those documents own the design decisions; this plan does not redefine them.
+**Status:** Approved autonomous implementation plan for v0.3.0. Implementation authorized by owner. Implements the approved [Manifesto](Manifesto.md), [Architecture](Architecture.md), [Task Model](TaskModel.md), [Execution Model](ExecutionModel.md) and [Operator Experience](OperatorExperience.md). Those documents own the design decisions; this plan does not redefine them.
 
 ## 1. Development contract
 
