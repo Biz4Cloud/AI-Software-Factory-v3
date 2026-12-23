@@ -19,7 +19,7 @@ const roleFor=(kind:AttemptKind,role:string)=>kind==='planning'?role==='planning
 /** One synchronous scheduler on the engine's writer. No process launch or filesystem scan here. */
 export class Scheduler {
  readonly reservations:Reservations;
- constructor(readonly domain:Domain, readonly project:ProjectConfigStore, private readonly launchBlocker?: (a:Attempt)=>Waiting|undefined){
+ constructor(readonly domain:Domain, readonly project:ProjectConfigStore, private readonly launchBlocker?: (a:Attempt)=>Waiting|undefined,private readonly taskBlockers?: (t:Task)=>Waiting[]){
   this.reservations=new Reservations(domain.db);
   domain.db.exec(`CREATE TABLE IF NOT EXISTS scheduler_intents (id TEXT PRIMARY KEY,body TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS scheduler_issues (id TEXT PRIMARY KEY,body TEXT NOT NULL);
@@ -176,7 +176,7 @@ export class Scheduler {
  }
  private resumeHelpers(w:Workflow){
   const attempts=this.domain.list<Attempt>('attempt',{workflowId:w.id});
-  for(const a of attempts.filter(a=>a.kind==='assistance'&&a.status==='CANCELLED'&&a.taskId&&['Yielded for specialist','Owner decision wait','Runtime stop'].includes(a.reason??''))){
+  for(const a of attempts.filter(a=>a.kind==='assistance'&&a.status==='CANCELLED'&&a.taskId&&['Yielded for specialist','Owner decision wait','External operation wait','Runtime stop'].includes(a.reason??''))){
    if(attempts.some(x=>(x.details as Obj|undefined)?.continuationOf===a.id))continue;
    const task=this.domain.get<Task>('task',a.taskId!);if(task.status!=='IN_PROGRESS'||this.domain.eligibility(task.id).reasons.some(r=>['OWNER_DECISION','DEPENDENCY','WORKFLOW_NOT_ACTIVE','PARENT_TERMINAL'].includes(r.code)))continue;
    const children=this.currentHelpers(a.id,attempts);
@@ -217,7 +217,7 @@ export class Scheduler {
     const continuation=previous&&this.reports(previous.id).findLast(r=>r.action==='report_continuation');
     const assistanceDone=previous&&previous.status==='CANCELLED'&&continuation&&helpers.length>0&&helpers.every(a=>a.status==='SUCCEEDED'&&this.reports(a.id).some(r=>r.action==='report_assistance_result'));
     const resumeEvent=previous&&this.domain.list<{id:string;createdAt:string;updatedAt:string;name:string}>('event',{workflowId:w.id}).findLast(e=>e.name==='workflow.resume'&&e.createdAt>=(previous.endedAt??''));
-    const continuationNeeded=previous&&previous.status==='CANCELLED'&&(assistanceDone||previous.reason==='Owner decision wait'||previous.reason==='Runtime stop'||(previous.reason==='Operator interruption'&&resumeEvent));
+    const continuationNeeded=previous&&previous.status==='CANCELLED'&&(assistanceDone||previous.reason==='Owner decision wait'||previous.reason==='External operation wait'||previous.reason==='Runtime stop'||(previous.reason==='Operator interruption'&&resumeEvent));
     const trigger=continuationNeeded?'continuation:'+previous.id:correction?.id;
     if(previous&&(!trigger||attempts.some(a=>(a.details as Obj|undefined)?.triggerId===trigger)))continue;
     if(helpers.some(active))continue;
@@ -249,13 +249,13 @@ export class Scheduler {
   const eligibility=this.domain.eligibility(t.id);
   const attempts=this.domain.list<Attempt>('attempt',{taskId:t.id});
   const queued=attempts.filter(a=>a.status==='QUEUED');
-  const reasons=[...eligibility.reasons,...queued.flatMap(a=>this.waiting(a))];
+  const reasons=[...eligibility.reasons,...queued.flatMap(a=>this.waiting(a)),...(this.taskBlockers?.(t)??[])];
   for(const issue of this.blockingIssues(t))reasons.push({code:'SEMANTIC_ISSUE',detail:issue.id});
   if(eligibility.state==='READY'){
    try {this.project.snapshotProfile(t.primaryAgent);}catch(e){reasons.push({code:'PROFILE_UNAVAILABLE',detail:String(e)});}
    if(attempts.some(a=>a.kind==='implementation')&&!attempts.some(a=>a.kind==='implementation'&&active(a)))reasons.push({code:'CONTINUATION_REQUIRED',detail:'Prior attempt settled without submission or re-admission'});
   }
-  return {...eligibility,state:reasons.some(r=>r.code==='PROFILE_UNAVAILABLE'||r.code==='CONTINUATION_REQUIRED'||r.code==='HOST_WORK_NOT_AUTHORIZED'||r.code==='SEMANTIC_ISSUE'||r.code==='CLAUDE_NOT_AVAILABLE'||r.code==='DOCKER_RUNNER_NOT_AVAILABLE')?'BLOCKED':eligibility.state==='READY'&&reasons.length?'WAITING':eligibility.state,reasons};
+  return {...eligibility,state:reasons.some(r=>r.code==='PROFILE_UNAVAILABLE'||r.code==='CONTINUATION_REQUIRED'||r.code==='HOST_WORK_NOT_AUTHORIZED'||r.code==='SEMANTIC_ISSUE'||r.code==='CLAUDE_NOT_AVAILABLE'||r.code==='DOCKER_RUNNER_NOT_AVAILABLE'||r.code==='EXTERNAL_UNKNOWN'||r.code==='EXTERNAL_FAILED')?'BLOCKED':(eligibility.state==='READY'&&reasons.length||reasons.some(r=>r.code==='EXTERNAL_WAIT')&&!attempts.some(a=>a.status==='RUNNING'))?'WAITING':eligibility.state,reasons};
  }
  dispatch(command:string,raw:unknown={}):unknown{
   const p=object(raw);

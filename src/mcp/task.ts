@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema,ListToolsRequestSchema,type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { type Attempt,type Task } from '../domain/index.js';
 import { Scheduler } from '../engine/scheduler.js';
+import type { ExternalIntegration } from '../engine/external.js';
 
 const string={type:'string'} as const;
 const anything={};
@@ -13,6 +14,9 @@ function tool(name:string,description:string,properties:Record<string,object>={}
  return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}};
 }
 const tools:Tool[]=[
+ tool('external_begin','Register external operation before submission; only submit when created is true',{provider:string,target:string,environment:string,submissionKey:string,productionAuthorizationId:string},['provider','target','submissionKey']),
+ tool('external_attach_reference','Record actual provider operation reference immediately after submission',{id:string,operationRef:string},['id','operationRef']),
+ tool('external_list','Read external operation status for assigned task'),
  tool('read_work','Read your assigned context, task, decisions and relevant evidence'),
  tool('report_progress','Record bounded progress or findings',{message:string,evidence:anything},['message']),
  tool('declare_intent','Extend intended writes/resources within approved scope before conflicting work begins',{writes:array,resources:array}),
@@ -29,7 +33,7 @@ const tools:Tool[]=[
 ];
 type Obj=Record<string,unknown>;
 const writing=(a:Attempt)=>['implementation','assistance'].includes(a.kind);
-const permitted=(name:string,a:Attempt)=>name==='request_assistance'||name==='report_continuation'?writing(a)||name==='report_continuation':
+const permitted=(name:string,a:Attempt)=>name.startsWith('external_')?!!a.taskId&&(name==='external_list'||writing(a)):name==='request_assistance'||name==='report_continuation'?writing(a)||name==='report_continuation':
  name==='submit_candidate'?a.kind==='implementation':
  ['submit_review','submit_check'].includes(name)?a.kind==='verification':
  name==='report_assistance_result'?a.kind==='assistance':
@@ -38,7 +42,7 @@ const permitted=(name:string,a:Attempt)=>name==='request_assistance'||name==='re
 const fail=(res:ServerResponse,status:number,message:string)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({jsonrpc:'2.0',id:null,error:{code:-32000,message}}));};
 export class TaskMcp{
  private credentials=new Map<string,{attemptId:string;expiresAt:number}>();
- constructor(readonly scheduler:Scheduler){}
+ constructor(readonly scheduler:Scheduler,readonly external?:ExternalIntegration){}
  /** Server-owned session secrets are never stored in task definitions or reported as evidence. */
  issueCredential(attemptId:string,ttlMs:number):string{
   const a=this.scheduler.domain.get<Attempt>('attempt',attemptId);
@@ -60,6 +64,7 @@ export class TaskMcp{
   a=this.scheduler.domain.get<Attempt>('attempt',a.id);
   if(a.status!=='RUNNING'||!permitted(name,a))throw Error('Attempt cannot perform this action');
   const d=this.scheduler.domain;
+  if(name.startsWith('external_')){if(!this.external)throw Error('External operations unavailable');return this.external.agentAction(a,name,p);}
   switch(name){
    case 'read_work':{
     const task=a.taskId?d.get<Task>('task',a.taskId):undefined;
@@ -79,6 +84,7 @@ export class TaskMcp{
    case 'resolve_issue':return this.scheduler.resolveIssue(a,p);
    case 'report_progress':case 'report_continuation':case 'report_assistance_result':case 'propose_work':return this.scheduler.report(a,name,p);
    case 'submit_candidate':{
+    if(this.external?.waiting(a.taskId!).length)throw Error('Resolve external operations before submission; checkpoint continuation while waiting');
     if(this.scheduler.blockingIssues(d.get<Task>('task',a.taskId!)).length)throw Error('Resolve applicable semantic blockers before submission');
     if(d.list<Attempt>('attempt',{taskId:a.taskId}).some(x=>x.id!==a.id&&['QUEUED','RUNNING'].includes(x.status)))throw Error('Settle contributing attempts before submission');
     return this.scheduler.report(a,'submit',p);

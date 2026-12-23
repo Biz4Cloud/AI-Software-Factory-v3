@@ -12,7 +12,7 @@ const readOnly=(a:Attempt)=>['planning','coordination','investigation','verifica
 type Obj=Record<string,unknown>;
 export interface ClaudeProbe {available:boolean;reason?:string;version?:string;authenticated?:boolean;supportsResume:boolean;supportsSettingSources?:boolean;}
 export interface HostRunnerOptions {dataHome:string;mcpUrl:string;executable?:string;}
-export interface SessionLaunchOptions {resume?:string;context?:unknown;}
+export interface SessionLaunchOptions {resume?:string;context?:unknown;credentials?:Record<string,string>;}
 const envKeys=new Set(['PATH','HOME','USER','LOGNAME','SHELL','USERPROFILE','HOMEDRIVE','HOMEPATH','TEMP','TMP','TMPDIR','SYSTEMROOT','COMSPEC','PATHEXT','LANG','LANGUAGE','TERM','COLORTERM','LD_LIBRARY_PATH','SSL_CERT_FILE','SSL_CERT_DIR','NODE_EXTRA_CA_CERTS','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy','JAVA_HOME','DOTNET_ROOT','DOTNET_ROOT_X64','ANDROID_HOME','ANDROID_SDK_ROOT','GOROOT','GOPATH','CARGO_HOME','RUSTUP_HOME','NVM_DIR','PNPM_HOME','CLAUDE_CONFIG_DIR','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_BASE_URL','CLAUDE_CODE_OAUTH_TOKEN']);
 function hostEnvironment():NodeJS.ProcessEnv{
  return Object.fromEntries(Object.entries(process.env).filter(([key])=>envKeys.has(key)||key.startsWith('LC_')||key.startsWith('XDG_')));
@@ -68,11 +68,11 @@ export class ClaudeHostRunner {
   const preview=this.project.preview(a.profileId,task?{taskId:task.id,title:task.title,description:task.description,references:task.references,attemptId:a.id}:{attemptId:a.id});
   const intent=this.mcp.scheduler.intent(a),continuation=intent.continuation;
   const input={protocol:{attemptId:a.id,workflowId:a.workflowId,taskId:a.taskId,kind:a.kind,action:'Read your assigned work using factory-task MCP and record structured outcomes there. Provider exit is not task acceptance.'},
-   project:{id:config.id,name:config.name,language:config.language,repositories:preview.project.repositories,services:config.services},
+   project:{id:config.id,name:config.name,language:config.language,environment:config.execution.environment,repositories:preview.project.repositories,services:config.services},
    workflow:{id:workflow.id,type:workflow.type,title:workflow.title,description:workflow.description},
    task,intent,skills:preview.skills,context:launch.context??continuation??intent.context};
   const materialTask=task?Object.fromEntries(Object.entries(task).filter(([key])=>!['status','approved','startedAt','completedAt','submissionId','ownerAcceptedSubmissionId','createdAt','updatedAt'].includes(key))):undefined;
-  const resumeIdentity=JSON.stringify({profile,workflow:input.workflow,task:materialTask,repositories:config.repositories,services:config.services,language:config.language,policy:config.policy});
+  const resumeIdentity=JSON.stringify({profile,workflow:input.workflow,task:materialTask,repositories:config.repositories,services:config.services,language:config.language,environment:config.execution.environment,policy:config.policy});
   let resumeRef:string|undefined;
   if(launch.resume){
    const prior=this.supervisor.get(launch.resume);
@@ -102,9 +102,9 @@ export class ClaudeHostRunner {
    if(cap.supportsSettingSources)args.push('--setting-sources','project');
    for(const other of config.repositories.filter(r=>r.id!==repo.id))args.push('--add-dir',other.path);
    if(resumeRef)args.push('--resume',resumeRef);
-   const env=hostEnvironment();
+   const env={...hostEnvironment(),...launch.credentials};
    let sawResult=false;
-   const managed=await this.supervisor.launch({attemptId:a.id,executable:this.executable,args,cwd:repo.path,env,input:JSON.stringify(input),deadlineMs,metadata,redact:[token,...[env.ANTHROPIC_API_KEY,env.ANTHROPIC_AUTH_TOKEN,env.CLAUDE_CODE_OAUTH_TOKEN].filter((v):v is string=>typeof v==='string')],validateResult:()=>sawResult?undefined:'Claude Code exited without a final result event',onLine:(stream,line)=>{
+   const managed=await this.supervisor.launch({attemptId:a.id,executable:this.executable,args,cwd:repo.path,env,input:JSON.stringify(input),deadlineMs,metadata,redact:[token,...Object.values(launch.credentials??{}),...[env.ANTHROPIC_API_KEY,env.ANTHROPIC_AUTH_TOKEN,env.CLAUDE_CODE_OAUTH_TOKEN].filter((v):v is string=>typeof v==='string')],validateResult:()=>sawResult?undefined:'Claude Code exited without a final result event',onLine:(stream,line)=>{
     if(stream!=='stdout')return;
     const event=asObject(JSON.parse(line));
     const sessionRef=typeof event.session_id==='string'?event.session_id:undefined;

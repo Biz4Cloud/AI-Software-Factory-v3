@@ -29,7 +29,7 @@ export interface ProjectConfig {
   repositories: RepositoryConfig[];
   services: ServiceConfig[];
   profiles: AgentProfile[];
-  execution: { workerImage: string; capacity: number; deadlineMs: number; maxRetries: number };
+  execution: { environment: 'development'|'test'; workerImage: string; capacity: number; deadlineMs: number; maxRetries: number };
   language: { documentation: string; communication: string };
   policy: { independentReview: boolean; requireOwnerAcceptance: boolean; allowHostWork: boolean };
 }
@@ -133,7 +133,7 @@ function updateProfile(previous: AgentProfile, value: unknown): AgentProfile {
 const initial = (): ProjectConfig => ({
   id:randomUUID(), name:'Factory project', repositories:[], services:[],
   profiles:listTemplates().map(t=>profileFromTemplate(t.id,t.id)),
-  execution:{workerImage:'',capacity:10,deadlineMs:3_600_000,maxRetries:2},
+  execution:{environment:'development',workerImage:'',capacity:10,deadlineMs:3_600_000,maxRetries:2},
   language:{documentation:'English',communication:'English'},
   policy:{independentReview:true,requireOwnerAcceptance:false,allowHostWork:false},
 });
@@ -185,8 +185,10 @@ export class ProjectConfigStore {
       duplicate(next.services.map(s=>s.id),'service id');
     }
     if (patch.execution !== undefined) {
-      const p=object(patch.execution,'Execution configuration'); allowed(p,['workerImage','capacity','deadlineMs','maxRetries'],'execution');
-      next.execution={workerImage:text(p.workerImage??before.execution.workerImage,'Worker image',true),capacity:integer(p.capacity??before.execution.capacity,'Worker capacity',1),deadlineMs:integer(p.deadlineMs??before.execution.deadlineMs,'Deadline',1),maxRetries:integer(p.maxRetries??before.execution.maxRetries,'Maximum retries',0)};
+      const p=object(patch.execution,'Execution configuration'); allowed(p,['environment','workerImage','capacity','deadlineMs','maxRetries'],'execution');
+      const environment=p.environment??before.execution.environment??'development';
+      if(environment!=='development'&&environment!=='test')throw Error('Ordinary execution requires development or test environment');
+      next.execution={environment,workerImage:text(p.workerImage??before.execution.workerImage,'Worker image',true),capacity:integer(p.capacity??before.execution.capacity,'Worker capacity',1),deadlineMs:integer(p.deadlineMs??before.execution.deadlineMs,'Deadline',1),maxRetries:integer(p.maxRetries??before.execution.maxRetries,'Maximum retries',0)};
     }
     if (patch.language !== undefined) {
       const p=object(patch.language,'Language configuration'); allowed(p,['documentation','communication'],'language');
@@ -202,6 +204,7 @@ export class ProjectConfigStore {
       ...(!same(before.services,next.services)?['services']:[]),
       ...(!same(before.policy,next.policy)?['review/delivery authority']:[]),
       ...(before.execution.workerImage!==next.execution.workerImage?['worker image']:[]),
+      ...(before.execution.environment!==next.execution.environment?['execution environment']:[]),
     ];
     if (material.length) {
       const safe = this.options.canChangeMaterial ? this.options.canChangeMaterial(before,next,material,patch.revalidation) : before.repositories.length === 0 && before.services.length === 0;

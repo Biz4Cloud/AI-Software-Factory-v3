@@ -146,10 +146,10 @@ export class DockerWorkerRunner {
   const intent=this.mcp.scheduler.intent(a),continuation=intent.continuation;
   const workflow={id:w.id,type:w.type,title:w.title,description:w.description};
   const input={protocol:{attemptId:a.id,workflowId:a.workflowId,taskId:a.taskId,kind:a.kind,instructions:'Read assigned work using factory-task MCP. Repository paths inside worker are in project.repositories below; MCP may show host paths, use /workspace/<repoId>. Record structured results there.'},
-   project:{id:config.id,name:config.name,repositories:layout.repositories,services:config.services,language:config.language},
+   project:{id:config.id,name:config.name,repositories:layout.repositories,services:config.services,language:config.language,environment:config.execution.environment},
    workflow,task,intent,skills:preview.skills,context:launch.context??continuation??intent.context};
   const materialTask=task?Object.fromEntries(Object.entries(task).filter(([key])=>!['status','approved','startedAt','completedAt','submissionId','ownerAcceptedSubmissionId','createdAt','updatedAt'].includes(key))):undefined;
-  const resumeIdentity=JSON.stringify({profile,workflow,task:materialTask,repositories:config.repositories,services:config.services,language:config.language,policy:config.policy,imageId:cap.imageId});
+  const resumeIdentity=JSON.stringify({profile,workflow,task:materialTask,repositories:config.repositories,services:config.services,language:config.language,environment:config.execution.environment,policy:config.policy,imageId:cap.imageId});
   let resumeRef:string|undefined,configDir:string|undefined;
   if(launch.resume){
    const prior=this.get(launch.resume),process=this.supervisor.get(launch.resume);
@@ -180,19 +180,15 @@ export class DockerWorkerRunner {
    for(const k of ['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN'])if(process.env[k]&&!credentials[k])credentials[k]=process.env[k]!;
    const reserved=new Set(['HOME','CLAUDE_CONFIG_DIR','XDG_CACHE_HOME','npm_config_cache','NUGET_PACKAGES','PIP_CACHE_DIR','PATH','DOCKER_HOST','DOCKER_CONTEXT']);
    for(const [k,v] of Object.entries(credentials)){if(!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)||reserved.has(k)||/[\r\n\0]/.test(v))throw Error('Invalid or reserved credential environment entry');}
-   const envFile=join(secretsDir,'credentials.env');
-   if(Object.keys(credentials).length){
-    await writeFile(envFile,Object.entries(credentials).map(([k,v])=>k+'='+v).join('\n')+'\n',{mode:0o600,flag:'wx'});
-    args.push('--env-file',envFile);
-   }
+   // Pass credential keys in argv, values via the short-lived Docker CLI environment.
+   for(const key of Object.keys(credentials))args.push('--env',key);
    const investigation=a.kind==='investigation',tools=investigation?'Read,Grep,Glob':writable?'default':'Read,Grep,Glob,Bash';
    const allowed=['Read','Grep','Glob','mcp__factory-task__*',...(investigation?[]:['Bash']),...(writable?['Edit','Write',...profile.toolPreferences]:[])];
    args.push(r.imageId,'--print','--verbose','--output-format','stream-json','--model',profile.model,'--system-prompt-file','/factory/input/system.txt','--mcp-config','/factory/input/mcp.json','--strict-mcp-config','--permission-mode','dontAsk','--tools',tools,'--allowedTools',[...new Set(allowed)].join(','),'--settings',JSON.stringify({disableAllHooks:true}),'--setting-sources','project');
    for(const p of layout.repositories.filter(x=>x.path!==layout.cwd))args.push('--add-dir',p.path);
    if(resumeRef)args.push('--resume',resumeRef);
    this.save(r); // durable container creation intent before daemon side effects
-   const created=await this.docker(args,r.endpoint,{},30000);
-   await rm(envFile,{force:true});
+   const created=await this.docker(args,r.endpoint,credentials,30000);
    if(!/^[a-f0-9]{64}$/.test(created))throw Error('Docker did not return a container ID');
    r.containerId=created;r.state='CREATED';this.save(r);
    const inspected=await this.inspect(r);if(!inspected||inspected.running)throw Error('Fresh stopped worker identity unavailable');
