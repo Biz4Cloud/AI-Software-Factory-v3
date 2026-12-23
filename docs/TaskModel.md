@@ -1,6 +1,6 @@
 # AI Software Factory — Task Model
 
-**Status:** Approved task model baseline for v0.3. The approved [Manifesto](Manifesto.md) and [Architecture](Architecture.md) govern this document.
+**Status:** Proposed task model for v0.3; open for final owner review. The approved [Manifesto](Manifesto.md) and [Architecture](Architecture.md) govern this document.
 
 ## 1. Work and identity
 
@@ -13,7 +13,7 @@ One Factory instance manages one project, with one shared task engine for both T
 | Work Request | Natural-language request, investigation, owner conversation and any authorized implementation |
 | Task | One independently meaningful implementation or delivery outcome |
 | Subtask | One executable part of a decomposed task |
-| Attempt | One planning, investigation, coordination, implementation or verification session/operation |
+| Attempt | One planning, investigation, coordination, implementation, assistance or verification session/operation |
 | Decision | A material question requiring a recorded owner answer |
 | Evidence | Findings, actual changes, check results and acceptance records linked to their subject |
 
@@ -31,20 +31,40 @@ Use stable identities and explicit relationships. A task belongs to exactly one 
 
 A task definition contains only the information necessary to execute and accept the outcome:
 
-| Field | Meaning |
-|---|---|
-| Identity, title and outcome | Stable ID and a concise description of the result |
-| Context | Relevant documentation, agreed decisions, source and reference locations |
-| Scope | Intended repository-qualified write paths and exclusive shared resources; read-only work needs no write reservation |
-| Dependencies | Actual prerequisites; not an artificial sequence of unrelated tasks |
-| Acceptance | Observable criteria, necessary checks and any explicitly required owner acceptance |
-| Execution | DIRECT or DECOMPOSED, appropriate enabled agent profile(s), and any required host execution or other explicitly controlled operation |
+| Field | Required | Meaning |
+|---|---|---|
+| Task ID | Yes | Stable unique identity, generated if necessary |
+| Title | Yes | Concise task name |
+| Description | Yes | Work to be done and its purpose |
+| References | No | Relevant documents, designs, agreed decisions and example/source locations |
+| Scope | Yes | Intended work boundaries, repository-qualified write paths and genuine exclusive shared resources; no write reservation for read-only work |
+| Out of Scope | No | Explicit exclusions when useful to prevent ambiguity |
+| Deliverables | Yes | Concrete outputs to be delivered |
+| Acceptance Criteria | Yes | Observable conditions that determine whether the delivered outcome is acceptable |
+| Dependencies | No | Actual blocking prerequisites, not an artificial sequence |
+| Execution Mode | Yes | DIRECT or DECOMPOSED |
+| Primary Agent | Yes | Enabled agent profile responsible for the task outcome; may be assigned during planning before execution |
+| Contributing Agents | No | Optional additional enabled profiles for specialist contributions; assistance may also be requested during execution |
+| Review Requirements | No | Additional or specific checks beyond applicable project review policy |
+| Human Acceptance | No | Explicit owner acceptance requirement; defaults to false |
+
+Definition fields describe the work, delivery and acceptance, not agent permissions. Applicable project-level standards are inherited rather than copied into every task. Do not specify a mandatory number of tests, regression runs or subtasks. Agent model and system prompt are profile settings, not task-definition fields. Record any necessary authorization for host work or other explicitly controlled operations with the authorized work. The engine may generate IDs, assign profiles and supply defaults when preparing an executable task; the owner need not manually fill in every field.
 
 All agents assigned to work may use the resources, tools and prepared services of the configured project environment without task- or agent-specific access lists, service grants or routine approvals. Intended write scope and exclusive resource reservations coordinate conflicting changes; they do not restrict ordinary resource or service access. Role responsibilities, review, project environment boundaries and explicit authorization of controlled operations remain applicable.
 
 Subtasks define their own outcomes, intended scopes, real internal dependencies and evidence. They must collectively fit the approved parent scope and acceptance intent. Shared files, such as solution files, central package configuration and shared contracts, must be accounted for explicitly. A missing project prerequisite, capability or material scope is a blocker, not permission to work around project standards.
 
-Prefer DIRECT when one implementation role can deliver the outcome. DECOMPOSED is for distinct responsibilities, execution contexts or useful parallelism. The decomposed parent owns the outcome and its acceptance; it does not launch duplicate implementation work. Subtasks execute directly and are accepted based on their own applicable criteria. Parent-level independent review covers the assembled result; do not mandate an additional independent review of every subtask unless applicable policy or risk requires it. Verification attempts are not subtasks merely because a different agent performs them.
+Prefer DIRECT for one coherent delivery outcome, even when the primary agent needs specialist assistance. DECOMPOSED is for genuinely distinct deliverables, execution contexts or useful parallelism. The decomposed parent owns the outcome and its acceptance; it does not launch duplicate implementation work. Subtasks execute directly and are accepted based on their own applicable criteria. Parent-level independent review covers the assembled result; do not mandate an additional independent review of every subtask unless applicable policy or risk requires it. Verification attempts are not subtasks merely because a different agent performs them.
+
+### Agent collaboration and assistance
+
+- Each executable task or subtask has one primary agent responsible for the complete outcome. Multiple contributing agents may participate under the same task identity. For a decomposed parent, responsibility for the assembled outcome does not imply an extra implementation session.
+- Planned contributors and agents requested during execution use existing enabled project profiles. Assistance is a collaboration mechanism, not a new agent role, execution mode or mandatory subtask.
+- An active agent can request specialist assistance directly through Task MCP, specifying the problem, relevant context, desired result and whether source changes are needed. The engine schedules a distinct assistance attempt under the same task or subtask, without a coordinator session or owner approval for ordinary in-scope assistance.
+- A contributor may advise, investigate or implement in scope according to its role. Its result and relevant edits are reported to the requesting agent, who integrates them and remains accountable for the submitted outcome. Contributors do not independently accept their own implementation or replace required independent review.
+- Parallel contributions coordinate intended conflicting writes and exclusive resources at the attempt level, including contributions within a single task. Reading remains unrestricted. The primary agent can continue independent work while waiting. A waiting requester must not retain the capacity or conflicting reservation needed by its helper indefinitely; the runtime must allow progress or expose the concrete blocker.
+- Escalate to the coordinator only when semantic judgment is needed, such as meaningful decomposition, scope changes, unresolved technical disagreements or a necessary owner decision. The coordinator proposes material scope changes; only the owner authorizes them. Routine assistance does not change the approved task scope.
+- Record requester, assigned contributor, requested result, attempt outcome and elapsed time. Do not create artificial task progress from assistance sessions. Avoid circular or unproductive assistance chains; report a blocker when the request cannot be fulfilled.
 
 ## 4. Lifecycle
 
@@ -58,9 +78,9 @@ Tasks and subtasks use the same small persistent lifecycle.
 | COMPLETED | Current outcome accepted under the approved criteria | Terminal unless explicitly reopened |
 | CANCELLED | Work explicitly withdrawn, not accepted | Terminal |
 
-An unfinished item may be cancelled through an authorized operation. A decomposed parent enters IN_PROGRESS when its first subtask starts; submission requires all required subtasks to be accepted. For a simple subtask, submission, evidence evaluation and acceptance may occur without a separate review session. DIRECT tasks do not create a child solely to start a worker. A task with no code changes can still have a genuine delivery outcome and applicable verification.
+An unfinished item may be cancelled through an authorized operation. A decomposed parent enters IN_PROGRESS when its first subtask starts; submission requires all required subtasks to be accepted. For a simple subtask, submission, evidence evaluation and acceptance may occur without a separate review session. Before submitting an outcome, settle all relevant contributing attempts and integrate their results; do not accept a moving candidate. DIRECT tasks do not create a child solely to start a worker. A task with no code changes can still have a genuine delivery outcome and applicable verification.
 
-An attempt has its own lifecycle and outcome (queued, running, succeeded, failed or cancelled, with a concrete reason). A process exit code is not task acceptance. Failure, timeout or interruption does not automatically cancel a task; the engine records the attempt, preserves relevant effects and permits targeted correction or exposes a blocker. Never have two active implementation attempts for the same execution unit.
+An attempt has its own lifecycle and outcome (queued, running, succeeded, failed or cancelled, with a concrete reason). A process exit code is not task acceptance. Failure, timeout or interruption does not automatically cancel a task; the engine records the attempt, preserves relevant effects and permits targeted correction or exposes a blocker. Never launch duplicate primary implementation attempts for the same execution unit. Distinct contributing attempts may run concurrently under that unit when their work is compatible.
 
 Task state is distinct from eligibility and current activity. Show actionable derived status such as READY, RUNNING, WAITING or BLOCKED, with a concrete reason and relevant attempt or prerequisite. A pending decision, pause or retry does not require another persistent task state. When an eligible task starts, the engine changes its state without a coordinator session.
 
@@ -92,8 +112,8 @@ Pause stops new admissions; stop/restart reconciles actual executions and reserv
 
 ## 8. Records and time
 
-Keep comments, decisions, submissions, check results, attempt outcomes and lifecycle transitions linked to their subjects. A later session must be able to understand the current state and relevant history without reading the entire project log. This operational history is distinct from revision diaries in project documentation.
+Keep task definitions separate from runtime records: status, subtasks, actual participants and assistance requests, attempts, comments, decisions, issues, observed changed files, submissions, verification results, review findings, completion summaries and timestamps. Link relevant records to their subjects. A later session must be able to understand the current state and relevant history without reading the entire project log. This operational history is distinct from revision diaries in project documentation.
 
-Use actual timestamps to report each task, subtask and phase's elapsed time from start to completion/current time, including waiting. Show not-yet-started queue time separately. Record planning, investigation and coordinator effort, active implementation/review effort, external waits, resource/capacity waits, pauses, owner waits and failed attempts. Summed parallel worker time is not wall-clock elapsed time; report both and account for overlapping intervals without double-counting wall time. Completed work remains historically measurable after an amendment.
+Use actual timestamps to report each task, subtask and phase's elapsed time from start to completion/current time, including waiting. Show not-yet-started queue time separately. Record planning, investigation and coordinator effort, primary implementation, assistance and review effort, external waits, resource/capacity waits, pauses, owner waits and failed attempts. Summed parallel worker time is not wall-clock elapsed time; report both and account for overlapping intervals without double-counting wall time. Completed work remains historically measurable after an amendment.
 
 The engine owns all durable transitions and scheduling decisions. Agents submit observations, proposed work, decisions and evidence through Task MCP. CLI and extension expose the same state and explanations. Concrete tool schemas, storage schema, execution mechanics and UI design belong to the following design documents, not a second task-state model.
