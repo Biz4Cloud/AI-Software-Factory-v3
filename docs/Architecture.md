@@ -52,7 +52,7 @@ These are internal responsibilities of a modular engine, not six separately depl
 |---|---|
 | Engine, runtime, MCP, CLI | TypeScript / Node.js, one host runtime process |
 | Persistence | Embedded SQLite, single engine-owned database per instance |
-| Agent provider | Claude Code, with role-specific model configuration |
+| Agent provider | Claude Code, with model selection per configured agent profile |
 | Worker runtime | Linux containers on Docker; isolated execution and bounded workspace access |
 | Operator interface | TypeScript VS Code extension, structured CLI responses |
 | Initial host target | Windows 11 / Docker Desktop; no additional host-platform implementation for v0.3 |
@@ -88,7 +88,7 @@ The Factory has two operator workflows sharing one project, one task model, one 
 
 ### Task Plan Execution
 
-For new project development or a planned enhancement, the owner supplies approved document references and the proposed task plan. Planning reads relevant source context, raises missing decisions and produces the simplest valid executable structure, including scopes, real blocking dependencies and acceptance conditions. The owner approves the intended work and execution authority, and starts execution explicitly. Planning does not modify source or launch implementation work. Factory executes approved tasks autonomously and reports progress.
+For new project development or a planned enhancement, the owner supplies the relevant project documentation and proposed task plan. The plan need not be executable or already approved at intake; approval of the prepared execution scope is required before implementation begins. Planning reads relevant source context, raises missing decisions and produces the simplest valid executable structure, including scopes, real blocking dependencies and acceptance conditions. The owner approves the intended work and execution authority, and starts execution explicitly. Planning does not modify source or launch implementation work. Factory executes approved tasks autonomously and reports progress.
 
 ### Work Request
 
@@ -97,7 +97,7 @@ A Work Request starts with an accessible existing project repository and a natur
 1. Establish relevant current project context and provide a short status summary when useful. Accept the natural-language problem statement or a specific authorized work request.
 2. Investigate existing application behavior using read-only source access and approved non-destructive diagnostics. Analysis agents may collect targeted evidence without source-write or deployment authority. Do not treat diagnosis as a change request or provision missing tooling/services.
 3. Present observed facts, hypotheses, alternatives, recommendation and material risks. Preserve enough conversation and evidence to continue the discussion when the owner corrects an assumption or redirects investigation. Do not start an implementation merely because an agent proposes a fix.
-4. On explicit approval of the solution and work scope, translate the agreed correction into one direct task or the few necessary tasks and execute using the shared engine. Capture enough expected outcome and relevant decisions from the discussion for execution; do not write or publish a separate formal task plan. A clearly specified and authorized routine fix can omit exploratory analysis. An unresolved investigation or findings-only request can end without implementation.
+4. On explicit owner approval of the solution and its implementation scope, translate the agreed correction into one direct task or the few necessary tasks and execute using the shared engine. Keep the approved solution, expected outcome, bounds and relevant rejected alternatives with the Work Request and its related tasks. Approval authorizes only that request and agreed approach; do not implement rejected alternatives or use it as permission for other work. Do not write or publish a separate formal task plan or ask for a second implementation authorization covering the same agreed scope. A clearly specified and authorized routine fix can omit exploratory analysis. An unresolved investigation or findings-only request can end without implementation.
 5. Verify the relevant change and report results to the owner. Further feedback can continue the Work Request conversation.
 
 A Work Request is not a second engine, a mandatory phase tree or a separate investigation product. Use the existing Claude Code runner and engine-owned conversation context to support planning, read-only investigation and operator interaction; grant only the appropriate capabilities. Investigation attempts may be recorded for traceability and timing, but must not imply accepted implementation or manufacture implementation tasks. A scope change requires approval only for affected work. Interaction details belong to the Operator Experience and Execution Model.
@@ -105,21 +105,21 @@ A Work Request is not a second engine, a mandatory phase tree or a separate inve
 The engine's scheduling loop is deterministic:
 
 1. Determine eligible work from approved scope, settled prerequisites, resources and instance capacity.
-2. Launch the appropriate configured worker; record its attempt and active reservations.
+2. Launch the eligible work using its assigned, enabled agent profile and that profile's configured model; record its attempt and active reservations.
 3. Observe results, relevant evidence and execution outcome; free or retain protection only as required by the actual remaining work.
 4. Verify the submitted task output according to the approved verification policy. Accept automatically when required criteria are satisfied, unless owner acceptance is explicitly required.
 5. Make eligible downstream work available; if a task fails, target the defect or report an actionable blocker.
 
 Coordinator sessions deal with semantic decisions: meaningful decomposition, unresolved implementation issues, review interpretation and necessary owner questions. Ordinary scheduling, task-state transitions, capacity calculations, timeouts, lock release and displaying blockers neither require coordinator participation nor wait for its approval. Do not wake a coordinator simply because time has elapsed. Automatic retry is bounded and tied to a reason; failures requiring a decision produce a structured owner request rather than an unproductive loop.
 
-## Agent roles and skills
+## 7. Agent roles and skills
 
 Both Task Plan Execution and Work Request use the same project-local agent profiles. Factory ships a small collection of built-in role templates, including starter instructions and relevant default skills. At project setup, the owner selects templates and customizes copies for the project. The operator interface exposes the profiles for selection and editing; accepting defaults requires no separate handoff agent document. Only roles useful to the project or current work need to be enabled.
 
 | Role | Primary responsibility |
 |---|---|
 | Planning | Read approved inputs, ask material questions and translate the agreed plan or solution into tasks |
-| Coordinator | Resolve semantic execution issues, choose appropriate enabled roles, coordinate decomposition and communicate findings/decisions |
+| Coordinator | Resolve semantic execution issues, choose appropriate enabled agent profiles when judgment is needed, propose decomposition and communicate findings/decisions; engine owns scheduling and launch |
 | Development | Implement and correct project code; use configured Backend, Frontend, Mobile or AI profiles when relevant |
 | DevOps | Application build/test/delivery automation and authorized deployment against prepared infrastructure |
 | Code review | Independently inspect submitted Factory code for correctness, scope and architecture compliance |
@@ -132,9 +132,9 @@ An agent template defines the role type and initial profile properties. A projec
 
 A skill describes reusable knowledge, a procedure, a project pattern or a reference example; it does not grant additional authority. Provide built-in starter skills; the owner may select, add or replace project skill references, including approved skill documents in reference repositories. Project-provided requirements may guide profile selection but need not duplicate the profile configuration in handoff. No automatically discovered executable plugins.
 
-A Work Request uses the same preselected profiles and requires no new agent catalog document. For either workflow, the engine selects only enabled appropriate profiles and relevant skills. If a necessary capability is missing, ask the owner to configure it rather than silently create a new profile. Do not require every development or verification specialty for each task, and do not load unrelated instructions. The engine still enforces actual task scope, tool access, credentials and required verification regardless of role/skill text. Exact configuration fields and role assignment rules belong to the Execution Model.
+A Work Request uses the same preselected profiles and requires no new agent catalog document. For either workflow, planning or coordination selects an appropriate enabled profile when semantic judgment is needed. The engine validates that assignment and launches the configured model and allowed relevant skills; no model substitution is implied by scheduling. If a necessary capability is missing, ask the owner to configure it rather than silently create a new profile. Do not require every development or verification specialty for each task, and do not load unrelated instructions. The engine still enforces actual task scope, tool access, credentials and required verification regardless of role/skill text. Exact configuration fields and role assignment rules belong to the Execution Model.
 
-## 7. Execution environments and external services
+## 8. Execution environments and external services
 
 | Execution context | Work |
 |---|---|
@@ -147,11 +147,11 @@ A Work Request uses the same preselected profiles and requires no new agent cata
 
 Host execution must be expressly in the assigned task authority, operate as the ordinary local user and receive only the access necessary for its purpose. Host commands are not claimed to be sandboxed merely because launched by the engine. Protect the host from unrestricted ordinary container workers, privileged mounts and unrestricted infrastructure access. A CLI provider session must not automatically inherit unrelated tools, credentials or project hooks. The Execution Model defines the actual enforced boundaries and cleanup behavior.
 
-Services documentation supplies environment, endpoint, consumer, credential reference and expected configuration key. Resolve required credentials at execution using the selected host credential mechanism and provide only necessary values to the authorized application/tool; no values in model context, task data, evidence or repository files. A missing tool or credential blocks affected work, not independent work. External service readiness is limited to consumer connectivity and necessary authorized handshake. Factory does not provision or start underlying infrastructure.
+Project services documentation or equivalent Factory configuration supplies relevant environment, endpoint, consumer, credential reference and expected configuration key. Work Requests use available service configuration directly and do not require a separate Services.md document. Resolve required credentials at execution using the selected host credential mechanism and provide only necessary values to the authorized application/tool; no values in model context, task data, evidence or repository files. A missing tool or credential blocks affected work, not independent work. External service readiness is limited to consumer connectivity and necessary authorized handshake. Factory does not provision or start underlying infrastructure.
 
 For CI/CD use the project's approved external provider and existing deployment targets. Treat queued external operations separately from active worker effort. Do not have a worker or coordinator continuously poll just to await a remote build. The runtime observes external completion by an appropriate bounded mechanism, holds only necessary resources and surfaces an actual timeout or failure. Production authorization is specific to approved release and target.
 
-## 8. Runtime and operator behavior
+## 9. Runtime and operator behavior
 
 The host engine remains responsive independently of agent or infrastructure operations. Blocking filesystem scans, container waits and remote calls must not occupy its command/heartbeat loop. Agent execution, verification, remote jobs and host processes are supervised independently.
 
@@ -161,7 +161,7 @@ Pause stops new admissions and settles or stops existing work according to the e
 
 The CLI provides structured project, plan, task, execution, decision and reporting commands. The extension presents the same data as actionable status, not a second state machine. Provide distinct entry points for task plan execution and Work Request discussion. Operator operations include approve/start, pause/resume/stop, submit and redirect an investigation, explicitly authorize a Work Request solution, answer decisions, inspect evidence and review time reports. UI designs and precise command contracts belong in the Operator Experience document.
 
-## 9. Evidence and performance
+## 10. Evidence and performance
 
 Quality checks are driven by the approved acceptance policy and actual task scope. Verify application code and relevant integration contracts, not third-party internals. Reuse exact current evidence. Independently verify the intended task outcome where required; do not automatically turn every subtask into another round of reviews and tests.
 
@@ -169,7 +169,7 @@ Track elapsed task, subtask and phase time independently of attempt duration. Re
 
 Validate real planned implementation in a prepared workspace and a representative Work Request conversation from diagnosis and owner direction to an authorized correction using the VS Code experience. DelishPlate is a candidate, not an engine-specific schema. Validate useful development progress, correct output and a small number of representative interruption/failure scenarios rather than hundreds of synthetic edge cases.
 
-## 10. Next design documents
+## 11. Next design documents
 
 | Document | Decision boundary |
 |---|---|
