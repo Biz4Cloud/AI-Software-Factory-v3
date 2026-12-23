@@ -41,14 +41,23 @@ Inputs, as applicable to the authorized work:
 | Architecture | Selected technologies, module boundaries, integration and data contracts |
 | Development standards | Code conventions, repository layout, shared files, build/test rules |
 | Services | Prepared services, deployment destinations and credential references |
-| Task plan or individual work request | Outcomes, scope, dependencies, acceptance intent and material decisions |
+| Task plan or maintenance request | Planned outcomes and acceptance intent, or the observed problem and intended investigation |
 | Repositories and environment | Prepared source baselines, reference locations and ready development tools |
 | PoC conclusions | Approved decisions, reusable code, model artifacts, fixtures and evidence where needed |
 | Language settings | Documentation and communication languages |
 
 These are logical source roles, not mandatory filenames. Existing documents may satisfy multiple roles. One authoritative source per decision; concise, modular documents with relevant references, not duplicated instructions or revision diaries.
 
-Factory works on prepared new or existing projects. It supports planned project development and individual development requests, such as bug fixes, features, integrations, scoped maintenance and dependency updates. A small request must not force whole-project replanning or unnecessary documentation.
+Factory works on prepared new or existing projects through two distinct operator workflows, using the same task execution engine:
+
+| Workflow | Purpose | Authority |
+|---|---|---|
+| Task Plan Execution | New project development and planned enhancements | Owner-approved plan and execution scope; autonomous implementation and acceptance within that scope |
+| Maintenance | Investigation of existing application behavior, defects, performance and scoped corrections | Conversational investigation, findings and solution proposals first; the owner chooses the direction and authorizes implementation |
+
+Maintenance starts from the current project context and the owner's natural-language problem description. Read-only investigation of existing software, including non-destructive diagnostics within approved access, is in scope. Findings distinguish observed evidence, hypotheses and solution options. The owner can redirect further investigation before any source change. A known, explicitly authorized correction may proceed directly to implementation; a problem description or request to investigate is not implementation authorization. An investigation may end with findings alone.
+
+Once the owner approves a solution, translate only the affected work into the simplest executable task or tasks. Do not require a full project plan, a separate maintenance scheduler or an artificial implementation task for a discussion. Both workflows share project standards, execution, review, acceptance, records and reporting.
 
 External preparation is not Factory execution: do not fabricate task completion or acceptance records for it. Missing prerequisites block affected work with a clear owner action; independent authorized work may continue.
 
@@ -56,7 +65,8 @@ External preparation is not Factory execution: do not fabricate task completion 
 
 | Responsibility | Scope |
 |---|---|
-| Planning | Translate approved requirements and requests into executable tasks with valid scopes, dependencies and acceptance evidence |
+| Planning | Translate approved plans and maintenance solutions into executable tasks with valid scopes, dependencies and acceptance evidence |
+| Maintenance investigation | Examine existing application problems, present evidence and alternatives, and continue the directed discussion without unapproved source changes |
 | Coordination | Assign roles/models, select DIRECT execution or justified subtasks, schedule parallel work, track progress |
 | Implementation | Create and change application code, modules, configuration and application-owned database schemas/migrations |
 | Integration | Implement adapters and consume prepared services, store accounts and third-party APIs using approved access |
@@ -75,7 +85,7 @@ External preparation is not Factory execution: do not fabricate task completion 
 |---|---|
 | Product discovery and design | Does not invent product requirements, commercial rules or UX design intent |
 | Fundamental architecture | Does not select or replace project architecture without an owner decision |
-| Technology discovery and PoC | Research, selection benchmarks and feasibility precede handoff; application implementation and acceptance tests remain in scope |
+| Technology discovery and PoC | Technology selection research, exploratory PoC and feasibility precede handoff; existing application investigation, implementation and acceptance tests remain in scope |
 | Project environment preparation | Does not install host toolchains, OS components, GPUs, drivers or underlying infrastructure |
 | Infrastructure provisioning and operation | Does not create, reconfigure or repair external servers, clusters, brokers, databases, registries or storage services |
 | Account and access provisioning | Does not create cloud/store/API/CI accounts, issue infrastructure credentials or obtain signing certificates/domains |
@@ -94,7 +104,7 @@ The human is the project owner/operator, not a parallel developer. The Factory i
 - The owner provides prepared inputs, defines requirements, approves relevant scope and makes material decisions. The owner can inspect code, use the application, report defects, provide feedback, request changes and pause or resume work.
 - The owner and external LLMs do not edit project source or disrupt active environments while Factory is developing. If external development is necessary, stop Factory and treat the changed source as a separate preparation input requiring an explicitly approved baseline before work resumes. Automatic reconciliation is out of scope.
 - The Factory handles ordinary in-scope implementation choices and defect correction. Owner decisions are required for changes to product behavior, architecture, material dependencies, acceptance criteria, scope, permissions, external expenditure, risky/destructive operations and production release.
-- Planning and execution are distinct. Approve the intended work and authority before execution. A scope change requires approval of the affected work; do not require repeated authorization of unchanged work.
+- Planning, maintenance investigation and implementation are distinct. Approve the intended implementation and authority before execution. A scope change requires approval of the affected work; do not require repeated authorization of unchanged work.
 - Normal task and subtask decisions and acceptances are automatic when their approved criteria and required checks are met. Human acceptance is required only where the project policy or the approved task calls for it.
 - Ask once with a concrete question, options and recommendation. Pending decisions and blockers must be visible; a comment cannot substitute for a required decision or authorization.
 
@@ -113,7 +123,7 @@ DevOps develops application build, test, packaging, delivery and deployment auto
 | Setting | Default | Scope |
 |---|---|---|
 | Documentation language | English | Project documentation, task/subtask definitions, acceptance criteria, technical reports and commit messages |
-| Communication language | English | Owner-facing planning conversation, progress, decisions, blockers, task comments and acceptance summaries |
+| Communication language | English | Owner-facing planning and maintenance conversation, progress, decisions, blockers, task comments and acceptance summaries |
 | Code language | English | Source identifiers and code comments; preserve required external names |
 | Engine internal language | English | State/error codes, MCP tool names, configuration keys and agent system instructions |
 | UI language | VS Code locale | Operator interface; independent of project documentation and communication language |
@@ -137,6 +147,6 @@ Measure verified software delivery and reasonable elapsed time, productive agent
 
 Task counts, model sessions, test counts, review counts and document length are not success metrics.
 
-The first practical validation target is an already-prepared project progressing through real implementation work with a usable VS Code operator workflow. DelishPlate is a candidate: repository/environment preparation and AI PoC work are independent, and Factory consumes approved outputs. Never encode its specific technologies or phase numbers into the engine.
+Validate a prepared project progressing through real planned implementation and a representative maintenance investigation-to-correction workflow with a usable VS Code operator interface. DelishPlate is a candidate: repository/environment preparation and AI PoC work are independent, and Factory consumes approved outputs. Never encode its specific technologies or phase numbers into the engine.
 
 Architecture and implementation decisions follow the approved manifesto. Every proposed feature must serve the product purpose and justify its complexity.
