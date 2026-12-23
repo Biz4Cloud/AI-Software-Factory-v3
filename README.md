@@ -9,6 +9,6 @@ The project begins with a clean implementation and has no legacy migration or ba
 ## Product definition
 
 - [Manifesto](docs/Manifesto.md) — purpose, scope, responsibility boundaries and design principles.
-- [Architecture](docs/Architecture.md) — proposed component boundaries and technology choices.
+- [Architecture](docs/Architecture.md) — approved component boundaries and technology choices.
 
 The task model, execution model, operator experience and implementation plan follow the approved architecture. The existing Factory repository is a technical reference, not an inherited implementation.
