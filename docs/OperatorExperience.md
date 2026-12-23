@@ -37,16 +37,16 @@ Overview is the default operational screen. Show only the authorized active work
 
 ## 3. Task Plan Execution
 
-Import or select the proposed source Task Plan, link relevant project inputs, and request planning. Show prepared executable scope and its unresolved decisions before approval. The owner can inspect and directly edit imported and prepared task/subtask definitions in the extension. Import creates an editable engine-managed draft, with a reference back to the input document; it does not require editing or re-importing the source Markdown to change a field. Planning respects owner edits and proposes material changes visibly rather than silently overwriting them. Approval and explicit start are distinct actions; allow approving/starting selected phases or task scope without silently approving future work. Apply amendments only to affected authorized work; preserve completed records and avoid wholesale re-planning.
+Import or select the proposed source Task Plan, link relevant project inputs, and request planning. Show prepared executable scope and its unresolved decisions before approval. The owner can inspect and directly edit imported and prepared task/subtask definitions in the extension. Import creates an editable engine-managed draft, with a reference back to the input document; it does not require editing or re-importing the source Markdown to change a field. Planning respects owner edits and proposes material changes visibly rather than silently overwriting them. Distinguish a prepared draft awaiting approval/start from an execution-eligible READY task. Approval and explicit start are distinct actions; allow approving/starting selected phases or task scope without silently approving future work. Apply amendments only to affected authorized work; preserve completed records and avoid wholesale re-planning.
 
 ```text
  TASK PLAN     DelishPlate                           [View source]
  Planning: ready to approve     Selected scope: Phase 0 (7 tasks)
  ┌ Scope ──────────────────┐   ┌ F0-T03 · Recipe API ───────────────────┐
  │ Phase 0      0/7         │   │ Description · Scope · References        │
- │   T01  READY             │   │ Deliverables · Acceptance criteria     │
- │   T02  WAITING T01       │   │ Dependencies: T01                       │
- │   T03  WAITING T01       │   │ DIRECT · Primary Backend · Contributors │
+ │   T01  DRAFT             │   │ Deliverables · Acceptance criteria     │
+ │   T02  DRAFT · needs T01 │   │ Dependencies: T01                       │
+ │   T03  DRAFT · needs T01 │   │ DIRECT · Primary Backend · Contributors │
  │ Phase 1      Not approved│   │ [Edit definition]                    │
  └──────────────────────────┘   └─────────────────────────────────────────┘
  [Approve selected scope] [Start approved work]
@@ -91,7 +91,7 @@ Use the same task detail for either workflow. Separate the work definition from 
  [View changed files] [Open related logs] [Request correction/review]
 ```
 
-Expose all 14 task-definition fields with the same form for imported plan tasks, Work Request tasks and subtasks. Editable fields include title, description, references, scope, exclusions, deliverables, acceptance criteria, dependencies, execution mode, primary/contributing profiles, review requirements and human acceptance. Preserve the stable Task ID as the read-only identity after creation. Use clear Save/Cancel actions, validation feedback and the affected-work amendment behavior above. In the same detail view, expose actual participants, attempts, comments, issues, decisions, changed paths, submissions and criterion results as execution records, not editable definition fields; show separate task/subtask elapsed and attempt time. Failed checks, interrupted work and uncertain attribution are explicit. Link relevant diffs/logs and actual commit records per repository. Owner acceptance action appears only when required and the relevant evidence is available; do not show fake success while delivery is pending.
+Expose all 14 task-definition fields with the same form for imported plan tasks, Work Request tasks and subtasks. Editable fields include title, description, references, scope, exclusions, deliverables, acceptance criteria, dependencies, execution mode, primary/contributing profiles, review requirements and human acceptance. Preserve the stable Task ID as the read-only identity after creation. Use clear Save/Cancel actions, validation feedback and the affected-work amendment behavior above. In the same detail view, expose actual participants, attempts, comments, issues, decisions, changed paths, submissions and criterion results as execution records, not editable definition fields; show separate task/subtask elapsed and attempt time. Failed checks, interrupted work and uncertain attribution are explicit. Link relevant diffs/logs and actual commit records per repository. Owner acceptance action appears only when required and the relevant evidence is available, on the task, phase or workflow detail as applicable; use the same acceptance operation, without adding synthetic tasks. Do not show fake success while delivery is pending.
 
 ```text
  DECISIONS    1 waiting
@@ -142,7 +142,7 @@ Settings contains project repository paths and approved baselines, current envir
                            └────────────────────────────────────────────┘
 ```
 
-All profiles, including Planning, Coordinator and reviewers, expose the complete editable role prompt. The owner can create profiles from templates and edit supported properties, enable/disable, select skills and reset default prompts directly in Settings. Project, service-reference, worker capacity, language, review and Git/delivery settings are editable through the same UI, with Save/Cancel and validation. Do not require manual JSON/YAML edits, an external LLM, or re-creation of a profile to change an ordinary setting. Keep stable profile identity when editing an existing profile. Task definition editors select or change assigned profiles; profile properties themselves remain project configuration, not duplicated per-task fields. Preview exact Factory-supplied instructions/context for a selected task or request; show engine protocol context separately. No hidden additional role override or secret preview. Changes affect subsequent launches. Existing tasks with unavailable profiles expose a configuration blocker instead of silent model/profile substitution. The extension should show configured worker capacity, active count and ordinary repository commit/push policy (not a permission matrix).
+All profiles, including Planning, Coordinator and reviewers, expose the complete editable role prompt. The owner can create profiles from templates and edit supported properties, enable/disable, select skills and reset default prompts directly in Settings. Project, service-reference, worker capacity, language, review and Git/delivery settings are editable through the same UI, with Save/Cancel and validation. Do not require manual JSON/YAML edits, an external LLM, or re-creation of a profile to change an ordinary setting. Keep stable profile identity when editing an existing profile. Task definition editors select or change assigned profiles; profile properties themselves remain project configuration, not duplicated per-task fields. Preview exact Factory-supplied instructions/context for a selected task or request; show engine protocol context separately. No hidden additional role override or secret preview. Ordinary profile and capacity edits affect subsequent launches. For repository/baseline, shared service environment or material review/delivery policy changes, show affected work and apply the Execution Model's safe pause/settlement and targeted revalidation before the change takes effect. Existing tasks with unavailable profiles expose a configuration blocker instead of silent model/profile substitution. The extension should show configured worker capacity, active count and ordinary repository commit/push policy (not a permission matrix).
 
 ## 8. Reports
 
@@ -175,14 +175,14 @@ The proposed CLI separates runtime, workflow and task commands; names below defi
 | project | show, configure, check prepared inputs |
 | plan | prepare/import, show, edit draft definitions, approve scope, start, propose/apply authorized amendment |
 | work-request | create, discuss, inspect, authorize solution, close findings |
-| workflow | show, pause, resume, cancel authorized work |
+| workflow | show, pause, resume, cancel authorized work, record required phase/workflow owner acceptance |
 | task | list, show, edit definition under amendment rules, inspect evidence, request correction/review, reopen/cancel where valid, record required owner acceptance |
 | decision | list, show, answer |
 | attempt | list, show, logs, interrupt, retry when eligible |
 | profile / services | list, show, edit configuration, inspect/preview, check credential reference availability |
 | report | summary, task/subtask timings, timeline, compare, export |
 
-The CLI can operate without VS Code; the extension can operate without a separate LLM. A stopped runtime can still be configured and started through CLI; do not spawn parallel runtime instances. The extension reads live engine state and bounded updates on a responsive cadence; long operations must not freeze navigation. Preserve the current selected view across refresh. Show true command results and stale/unavailable state rather than optimistic completion. Engine validates operation eligibility and authority regardless of client; no UI-only state transitions or direct SQLite writes. Installation, prerequisites and packaging instructions remain separate operational documentation.
+The CLI can operate without VS Code; the extension can operate without a separate LLM. A stopped runtime can still be configured and started through CLI using the same domain services with exclusive state ownership (or by starting the sole engine for the operation). Do not spawn parallel runtime instances or introduce an offline client database writer. The extension reads live engine state and bounded updates on a responsive cadence; long operations must not freeze navigation. Preserve the current selected view across refresh. Show true command results and stale/unavailable state rather than optimistic completion. Engine validates operation eligibility and authority regardless of client; no UI-only state transitions or direct SQLite writes. Installation, prerequisites and packaging instructions remain separate operational documentation.
 
 ## 10. Initial usability verification
 
