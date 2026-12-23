@@ -146,7 +146,7 @@ export interface ProfilePreview {
   profile: AgentProfile;
   systemPrompt: string;
   skills: { reference: string; instructions?: string }[];
-  project: { id: string; name: string; repositories: Pick<RepositoryConfig,'id'|'kind'|'path'|'baseline'>[]; language: ProjectConfig['language']; services: ServiceConfig[] };
+  project: { id: string; name: string; repositories: Pick<RepositoryConfig,'id'|'kind'|'path'|'baseline'>[]; language: ProjectConfig['language']; environment: ProjectConfig['execution']['environment']; services: ServiceConfig[] };
   task: Omit<PreviewContext,'attemptId'>;
   protocol: { taskId?: string; attemptId?: string; role: Role };
 }
@@ -252,7 +252,7 @@ export class ProjectConfigStore {
     for(const key of ['taskId','title','description','attemptId'] as const) if(c[key]!==undefined) task[key]=text(c[key],'Preview '+key);
     if (c.references!==undefined) task.references=strings(c.references,'Preview references');
     const {attemptId,...taskContext}=task;
-    return {profile,systemPrompt:profile.systemPrompt,skills:profile.skills.map(reference=>({reference,...(Object.hasOwn(STARTER_SKILLS,reference)?{instructions:STARTER_SKILLS[reference]}:{})})),project:{id:config.id,name:config.name,repositories:config.repositories.map(({id,kind,path,baseline})=>({id,kind,path,baseline})),language:config.language,services:config.services},task:taskContext,protocol:{taskId:task.taskId,attemptId,role:profile.role}};
+    return {profile,systemPrompt:profile.systemPrompt,skills:profile.skills.map(reference=>({reference,...(Object.hasOwn(STARTER_SKILLS,reference)?{instructions:STARTER_SKILLS[reference]}:{})})),project:{id:config.id,name:config.name,repositories:config.repositories.map(({id,kind,path,baseline})=>({id,kind,path,baseline})),language:config.language,environment:config.execution.environment??'development',services:config.services},task:taskContext,protocol:{taskId:task.taskId,attemptId,role:profile.role}};
   }
   validate(): ConfigurationIssue[] {
     const config=this.get(); const issues:ConfigurationIssue[]=[];
