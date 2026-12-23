@@ -34,3 +34,16 @@ test('runtime owns persistence, responds and survives restart', async () => {
     await rm(home,{recursive:true,force:true});
   }
 });
+
+test('domain command survives actual runtime restart', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'factory-domain-runtime-'));
+  const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--data-home', home])).stdout);
+  const command = async (name,input) => (await run('command',name,'--json',JSON.stringify(input))).data;
+  try {
+    await run('runtime','start');
+    const w=await command('workflow.create',{type:'PLAN',title:'Persistence check'});
+    await run('runtime','stop');
+    await run('runtime','start');
+    assert.equal((await command('workflow.get',{id:w.id})).title,'Persistence check');
+  } finally { await run('runtime','stop').catch(()=>{}); await rm(home,{recursive:true,force:true}); }
+});

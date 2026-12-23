@@ -1,7 +1,8 @@
-import { createServer, type Server, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Store } from './store.js';
 import { clearEndpoint, portFor, publishEndpoint, type Endpoint } from './home.js';
+import { Domain } from '../domain/index.js';
 import { VERSION, type RuntimeStatus } from '../contracts/runtime.js';
 
 export interface Engine {
@@ -17,6 +18,21 @@ function authenticated(raw: string | undefined, token: string): boolean {
   const b = Buffer.from('Bearer ' + token);
   return a.length === b.length && timingSafeEqual(a, b);
 }
+async function commandInput(req: IncomingMessage): Promise<{command: string; input: unknown}> {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of req) {
+    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += data.length;
+    if (bytes > 1024 * 1024) throw new Error('Command body exceeds 1 MiB');
+    chunks.push(data);
+  }
+  const body: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (!body || typeof body !== 'object' || !('command' in body) || typeof body.command !== 'string') {
+    throw new Error('A command name is required');
+  }
+  return { command: body.command, input: 'input' in body ? body.input : {} };
+}
 async function bind(server: Server, port: number): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -30,6 +46,7 @@ export async function serve(home: string): Promise<Engine> {
   const address: Endpoint = { pid: process.pid, port: portFor(home), token: randomBytes(32).toString('hex'), startedAt: new Date().toISOString() };
   let status: RuntimeStatus['state'] = 'STOPPED';
   let store: Store | undefined;
+  let domain: Domain | undefined;
   let runId: number | undefined;
   let stopping: Promise<void> | undefined;
   const result = (): RuntimeStatus => ({ state: status, version: VERSION, dataHome: home, pid: process.pid, startedAt: address.startedAt, now: new Date().toISOString() });
@@ -40,6 +57,20 @@ export async function serve(home: string): Promise<Engine> {
     }
     if (req.method === 'GET' && req.url === '/status') {
       json(res, 200, { ok: true, data: result() });
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/command') {
+      if (status !== 'RUNNING' || !domain) {
+        json(res, 503, { ok: false, error: { code: 'NOT_RUNNING', message: 'Engine is not ready' } });
+        return;
+      }
+      void commandInput(req).then(({ command, input }) => {
+        if (status !== 'RUNNING' || !domain) throw new Error('Engine is not running');
+        const output = domain.execute(command, input);
+        json(res, 200, { ok: true, data: output ?? null });
+      }).catch(e => {
+        if (!res.headersSent && !res.destroyed) json(res, 400, { ok: false, error: { code: 'COMMAND_FAILED', message: e instanceof Error ? e.message : String(e) } });
+      });
       return;
     }
     if (req.method === 'POST' && req.url === '/stop') {
@@ -71,6 +102,7 @@ export async function serve(home: string): Promise<Engine> {
   await bind(server, address.port);
   try {
     store = new Store(home);
+    domain = new Domain(store.db);
     runId = store.beginRun(process.pid, address.startedAt);
     status = 'RUNNING';
     await publishEndpoint(home, address);

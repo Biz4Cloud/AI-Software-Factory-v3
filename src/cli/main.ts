@@ -17,6 +17,13 @@ if (index >= 0) {
   if (!input || input.startsWith('--')) throw new Error('--data-home requires a path');
   args.splice(index, 2);
 }
+const jsonIndex = args.indexOf('--json');
+let payload: unknown = {};
+if (jsonIndex >= 0) {
+  if (!args[jsonIndex + 1]) throw new Error('--json requires a JSON argument');
+  payload = JSON.parse(args[jsonIndex + 1]!);
+  args.splice(jsonIndex, 2);
+}
 const command = args.join(' ');
 const print = (data: unknown) => console.log(JSON.stringify(data));
 async function call(home: string, path: string, method = 'GET'): Promise<RuntimeStatus | undefined> {
@@ -45,6 +52,19 @@ async function listenerExists(port: number): Promise<boolean> {
 }
 async function main() {
   if (command === '--version' || command === 'version') { print({ version: VERSION }); return; }
+  if (args[0] === 'command' && args.length === 2) {
+    const home = await dataHome(input);
+    const endpoint = await readEndpoint(home);
+    if (!endpoint) throw new Error('Runtime is stopped');
+    const response = await fetch('http://127.0.0.1:' + endpoint.port + '/command', {
+      method: 'POST', headers: { authorization: 'Bearer ' + endpoint.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: args[1], input: payload }), signal: AbortSignal.timeout(10000)
+    });
+    const result = await response.json() as { ok: boolean };
+    print(result);
+    if (!response.ok || !result.ok) process.exitCode = 1;
+    return;
+  }
   if (!['runtime start', 'runtime status', 'runtime stop', 'runtime serve'].includes(command)) {
     print({ error: 'Usage: factory runtime start|status|stop [--data-home PATH]' }); process.exitCode = 2; return;
   }
