@@ -1,5 +1,5 @@
 export type RuntimeStatus = {
-  state: 'RUNNING' | 'STOPPED' | 'STOPPING' | 'UNREACHABLE';
+  state: 'RUNNING' | 'RECOVERING' | 'STOPPED' | 'STOPPING' | 'UNREACHABLE';
   version: string;
   dataHome: string;
   pid?: number;

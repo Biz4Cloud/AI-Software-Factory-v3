@@ -83,7 +83,7 @@ async function main() {
   }
   if (command === 'runtime stop') {
     if (!previous) { print({ state: 'STOPPED', dataHome: home }); return; }
-    if (previous.state !== 'RUNNING' && previous.state !== 'STOPPING') throw new Error('Runtime unavailable; cannot confirm termination');
+    if (previous.state !== 'RUNNING' && previous.state !== 'RECOVERING' && previous.state !== 'STOPPING') throw new Error('Runtime unavailable; cannot confirm termination');
     await call(home, '/stop', 'POST');
     for (let n = 0; n < 50; n++) {
       if (!(await readEndpoint(home)) && !(await listenerExists(portFor(home)))) { print({ state: 'STOPPED', dataHome: home }); return; }
@@ -91,7 +91,7 @@ async function main() {
     }
     throw new Error('Runtime shutdown has not settled');
   }
-  if (previous?.state === 'RUNNING' || previous?.state === 'STOPPING') { print(previous); return; }
+  if (previous?.state === 'RUNNING' || previous?.state === 'RECOVERING' || previous?.state === 'STOPPING') { print(previous); return; }
   const out = await open(join(home, 'runtime.log'), 'a', 0o600);
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'runtime', 'serve', '--data-home', home], {
     detached: true, stdio: ['ignore', out.fd, out.fd], windowsHide: true
@@ -107,6 +107,8 @@ async function main() {
     if (child.exitCode !== null) break;
     await delay(100);
   }
+  const recovering=await call(home,'/status');
+  if(recovering?.state==='RECOVERING'){print(recovering);return;}
   const diagnostic = (await readFile(join(home, 'runtime.log'), 'utf8')).slice(-1200);
   throw new Error('Runtime did not start. ' + diagnostic);
 }

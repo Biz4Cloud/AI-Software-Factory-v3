@@ -8,6 +8,7 @@ import { Scheduler } from './scheduler.js';
 import { TaskMcp } from '../mcp/task.js';
 import { ProcessSupervisor, type ProcessResult } from '../runtime/process.js';
 import { ClaudeHostRunner } from '../agents/session.js';
+import { DockerWorkerRunner, assistanceYields } from '../runtime/docker.js';
 import { VERSION, type RuntimeStatus } from '../contracts/runtime.js';
 
 export interface Engine {
@@ -57,8 +58,11 @@ export async function serve(home: string): Promise<Engine> {
   let mcp: TaskMcp | undefined;
   let supervisor: ProcessSupervisor | undefined;
   let runner: ClaudeHostRunner | undefined;
+  let docker: DockerWorkerRunner | undefined;
+  let dockerCapability: Awaited<ReturnType<DockerWorkerRunner['probe']>> | undefined;
   let capability: Awaited<ReturnType<ClaudeHostRunner['probe']>> | undefined;
   const launches=new Set<Promise<unknown>>(), completions=new Set<Promise<unknown>>();
+  const yielding=new Set<string>();
   let scheduled=false;
   const settle=(r:ProcessResult)=>{
     if(r.settled&&domain!.get<Attempt>('attempt',r.attemptId).status==='RUNNING')scheduler!.settle(r.attemptId,r.outcome,r.reason);
@@ -70,22 +74,33 @@ export async function serve(home: string): Promise<Engine> {
       scheduled=false;if(status!=='RUNNING')return;
       try{for(const a of scheduler!.schedule()){
         const details=a.details&&typeof a.details==='object'?a.details as Record<string,unknown>:{};
-        const p=runner!.launch(a,{resume:typeof details.resumeAttemptId==='string'?details.resumeAttemptId:undefined,context:details.context}).then(process=>{
+        const selected=project!.getProfile(a.profileId).executionContext==='container'?docker!:runner!;
+        const p=selected.launch(a,{resume:typeof details.resumeAttemptId==='string'?details.resumeAttemptId:undefined,context:details.context}).then(process=>{
           const done=process.completion.then(r=>{settle(r);kick();}).catch(e=>console.error('Session settlement: '+String(e)));
           completions.add(done);void done.finally(()=>completions.delete(done));
         }).catch(e=>{
           const r=supervisor!.get(a.id);
-          if(!r||r.state==='EXITED')settle({attemptId:a.id,settled:true,outcome:'FAILED',reason:String(e),code:null,signal:null});
+          if((!docker?.owns(a.id)&&(!r||r.state==='EXITED'))||docker?.get(a.id)?.state==='EXITED')settle({attemptId:a.id,settled:true,outcome:'FAILED',reason:String(e),code:null,signal:null});
           else console.error('Session launch requires reconciliation: '+a.id);
           kick();
         });
         launches.add(p);void p.finally(()=>launches.delete(p));
+      }
+      const requestedYields=new Map(assistanceYields(scheduler!).map(id=>[id,'Yielded for specialist']));
+      for(const a of domain!.list<Attempt>('attempt').filter(a=>a.status==='RUNNING'&&a.taskId&&['implementation','assistance'].includes(a.kind))){
+        if(domain!.eligibility(a.taskId!).reasons.some(r=>r.code==='OWNER_DECISION')&&scheduler!.reports(a.id).some(r=>r.action==='report_continuation'))requestedYields.set(a.id,'Owner decision wait');
+      }
+      for(const [id,reason] of requestedYields){
+        if(yielding.has(id))continue;yielding.add(id);
+        const stop=docker?.owns(id)?docker.stop(id,reason):supervisor!.stop(id,reason);
+        void stop.catch(e=>console.error('Assistance yield blocked: '+String(e))).finally(()=>yielding.delete(id));
       }}catch(e){console.error('Scheduler: '+String(e));}
     });
   };
   let runId: number | undefined;
   let stopping: Promise<void> | undefined;
-  const result = (): RuntimeStatus => ({ state: status, version: VERSION, dataHome: home, pid: process.pid, startedAt: address.startedAt, now: new Date().toISOString() });
+  let recovery: Promise<void> | undefined;
+  const result = (): RuntimeStatus => ({ state: status, version: VERSION, dataHome: home, pid: process.pid, startedAt: address.startedAt, now: new Date().toISOString(), ...(status==='RECOVERING'?{reason:'Reconciling recorded process/container ownership before admission'}:{}) });
   const server = createServer((req, res) => {
     if(req.url==='/mcp'){
       if(status!=='RUNNING'||!mcp){json(res,503,{ok:false,error:{code:'NOT_RUNNING',message:'Engine is not ready'}});return;}
@@ -111,12 +126,15 @@ export async function serve(home: string): Promise<Engine> {
           store!.db.exec('BEGIN IMMEDIATE');
           try{output=project!.dispatch(command,input);store!.db.exec('COMMIT');}
           catch(e){store!.db.exec('ROLLBACK');throw e;}
+          if(dockerCapability?.image!==project!.get().execution.workerImage){dockerCapability=undefined;void docker!.probe().then(c=>{dockerCapability=c;kick();}).catch(e=>console.error('Docker worker check: '+String(e)));}
         }else if(command.startsWith('project.'))output=project!.dispatch(command,input);
         else if(command.startsWith('scheduler.'))output=scheduler!.dispatch(command,input);
         else if(command==='session.probe'){capability=await runner!.probe();output=capability;}
+        else if(command==='session.workerProbe'){dockerCapability=await docker!.probe();output=dockerCapability;}
         else if(command==='session.list')output=supervisor!.list();
+        else if(command==='session.containers')output=docker!.list();
         else if(command==='session.logs'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string')output=supervisor!.logs(input.id);
-        else if(command==='session.stop'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string')output=await supervisor!.stop(input.id,'Operator interruption');
+        else if(command==='session.stop'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string')output=await (docker!.owns(input.id)?docker!.stop(input.id,'Operator interruption'):supervisor!.stop(input.id,'Operator interruption'));
         else if(['attempt.create','attempt.start','attempt.finish','task.start','task.submit','task.review','task.check','task.delivery'].includes(command))throw new Error('Operation is engine-supervised; use workflow and scheduler commands');
         else if(command==='task.accept'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&scheduler!.blockingIssues(domain.get<Task>('task',input.id)).length)throw new Error('Resolve applicable semantic blockers first');
         else if(command==='task.create'&&project!.get().policy.requireOwnerAcceptance&&input&&typeof input==='object'&&!('parentId' in input))output=domain.execute(command,{...input,humanAcceptance:true});
@@ -142,7 +160,9 @@ export async function serve(home: string): Promise<Engine> {
   const stop = (): Promise<void> => stopping ??= (async () => {
     status = 'STOPPING';
     try {
+      await recovery?.catch(()=>{});
       await Promise.allSettled([...launches]);
+      await docker?.stopAll('Runtime stop');
       await supervisor?.stopAll('Runtime stop');
       await Promise.allSettled([...completions]);
       if (runId !== undefined) store?.finishRun(runId);
@@ -187,28 +207,37 @@ export async function serve(home: string): Promise<Engine> {
     scheduler=new Scheduler(domain,project,a=>{
       const profile=project!.get().profiles.find(p=>p.id===a.profileId);
       if(!project!.get().repositories.some(r=>r.kind==='project'))return {code:'PROJECT_REPOSITORY_REQUIRED',detail:'Configure a prepared project repository'};
-      if(profile?.executionContext==='container')return {code:'DOCKER_RUNNER_NOT_AVAILABLE',detail:'Container worker integration is T06'};
+      if(profile?.executionContext==='container')return dockerCapability?.available&&dockerCapability.image===project!.get().execution.workerImage?undefined:{code:'DOCKER_RUNNER_NOT_AVAILABLE',detail:dockerCapability?.reason??'Check prepared Docker image and daemon'};
       if(!capability?.available)return {code:'CLAUDE_NOT_AVAILABLE',detail:capability?.reason??'Checking configured Claude Code installation'};
       return undefined;
     });
     mcp=new TaskMcp(scheduler);
     supervisor=new ProcessSupervisor(store.db);
     runner=new ClaudeHostRunner(supervisor,project,mcp,{dataHome:home,mcpUrl:'http://127.0.0.1:'+address.port+'/mcp'});
-    for(const r of await supervisor.reconcile())settle(r);
-    for(const r of supervisor.list().filter(x=>x.state==='EXITED'&&x.outcome)){
-      if(domain.get<Attempt>('attempt',r.attemptId).status==='RUNNING')settle({attemptId:r.attemptId,settled:true,outcome:r.outcome!,reason:r.reason??'Recorded exit recovered',code:r.code??null,signal:r.signal??null,providerSessionRef:r.providerSessionRef});
+    docker=new DockerWorkerRunner(supervisor,project,mcp,{dataHome:home,mcpUrl:'http://127.0.0.1:'+address.port+'/mcp'});
+    runId = store.beginRun(process.pid, address.startedAt);
+    status='RECOVERING';
+    recovery=(async()=>{
+    await publishEndpoint(home,address);
+    for(const r of await docker!.reconcile())settle(r);
+    for(const r of await supervisor!.reconcile())if(!docker!.owns(r.attemptId))settle(r);
+    for(const r of docker!.list().filter(x=>x.state==='EXITED'&&x.outcome))if(domain!.get<Attempt>('attempt',r.attemptId).status==='RUNNING')settle({attemptId:r.attemptId,settled:true,outcome:r.outcome!,reason:r.reason??'Recorded worker exit recovered',code:null,signal:null,providerSessionRef:supervisor!.get(r.attemptId)?.providerSessionRef});
+    for(const r of supervisor!.list().filter(x=>x.state==='EXITED'&&x.outcome)){
+      if(!docker!.owns(r.attemptId)&&domain!.get<Attempt>('attempt',r.attemptId).status==='RUNNING')settle({attemptId:r.attemptId,settled:true,outcome:r.outcome!,reason:r.reason??'Recorded exit recovered',code:r.code??null,signal:r.signal??null,providerSessionRef:r.providerSessionRef});
     }
     // Supervisor records are persisted before spawn. An admission without a record
     // was interrupted before launch; an existing unknown record retains its reservation.
-    for(const a of domain.list<Attempt>('attempt').filter(x=>x.status==='RUNNING'&&!supervisor!.get(x.id)))settle({attemptId:a.id,settled:true,outcome:'FAILED',reason:'Engine interrupted before supervised process launch',code:null,signal:null});
-    for(const r of scheduler.reservations.list()){
-      const a=domain.get<Attempt>('attempt',r.attemptId);
-      if(a.status!=='RUNNING'&&(!supervisor.get(a.id)||supervisor.get(a.id)?.state==='EXITED'))scheduler.reservations.release(a.id);
+    for(const a of domain!.list<Attempt>('attempt').filter(x=>x.status==='RUNNING'&&!supervisor!.get(x.id)&&!docker!.owns(x.id)))settle({attemptId:a.id,settled:true,outcome:'FAILED',reason:'Engine interrupted before supervised process launch',code:null,signal:null});
+    for(const r of scheduler!.reservations.list()){
+      const a=domain!.get<Attempt>('attempt',r.attemptId);
+      if(a.status!=='RUNNING'&&((!docker!.owns(a.id)&&(!supervisor!.get(a.id)||supervisor!.get(a.id)?.state==='EXITED'))||docker!.get(a.id)?.state==='EXITED'))scheduler!.reservations.release(a.id);
     }
-    runId = store.beginRun(process.pid, address.startedAt);
-    status = 'RUNNING';
-    await publishEndpoint(home, address);
+    })();
+    await recovery;
+    if(stopping)return {address,stop};
+    status='RUNNING';
     void runner.probe().then(x=>{capability=x;kick();}).catch(e=>console.error('Claude Code capability check: '+String(e)));
+    void docker.probe().then(x=>{dockerCapability=x;kick();}).catch(e=>console.error('Docker worker check: '+String(e)));
     kick();
   } catch (e) { await stop(); throw e; }
   return { address, stop };

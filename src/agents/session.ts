@@ -66,11 +66,11 @@ export class ClaudeHostRunner {
   const repo=config.repositories.find(r=>r.kind==='project');
   if(!repo)throw Error('No project repository configured');
   const preview=this.project.preview(a.profileId,task?{taskId:task.id,title:task.title,description:task.description,references:task.references,attemptId:a.id}:{attemptId:a.id});
-  const continuation=this.mcp.scheduler.intent(a).continuation;
+  const intent=this.mcp.scheduler.intent(a),continuation=intent.continuation;
   const input={protocol:{attemptId:a.id,workflowId:a.workflowId,taskId:a.taskId,kind:a.kind,action:'Read your assigned work using factory-task MCP and record structured outcomes there. Provider exit is not task acceptance.'},
    project:{id:config.id,name:config.name,language:config.language,repositories:preview.project.repositories,services:config.services},
    workflow:{id:workflow.id,type:workflow.type,title:workflow.title,description:workflow.description},
-   task,skills:preview.skills,context:launch.context??continuation};
+   task,intent,skills:preview.skills,context:launch.context??continuation??intent.context};
   const materialTask=task?Object.fromEntries(Object.entries(task).filter(([key])=>!['status','approved','startedAt','completedAt','submissionId','ownerAcceptedSubmissionId','createdAt','updatedAt'].includes(key))):undefined;
   const resumeIdentity=JSON.stringify({profile,workflow:input.workflow,task:materialTask,repositories:config.repositories,services:config.services,language:config.language,policy:config.policy});
   let resumeRef:string|undefined;

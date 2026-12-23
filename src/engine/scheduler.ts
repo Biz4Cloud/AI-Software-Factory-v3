@@ -40,7 +40,7 @@ export class Scheduler {
   const paths=a.writes===undefined?defaults.writes:a.writes;
   const resources=a.resources===undefined?defaults.resources:a.resources;
   if(!Array.isArray(paths)||!Array.isArray(resources))throw Error('Writes/resources require arrays');
-  const writes:WritePath[]=paths.map(p=>{const w=object(p);return {repoId:str(w.repoId,'repoId'),path:normalizePath(str(w.path,'path'))};});
+  const writes:WritePath[]=paths.map(p=>{const w=object(p);return {repoId:str(w.repoId,'repoId'),path:normalizePath(w.path===''?'.':str(w.path,'path'))};});
   const rs=resources.map(r=>str(r,'resource'));
   const repos=this.project.get().repositories;
   for(const w of writes){
@@ -165,22 +165,42 @@ export class Scheduler {
   const i:SemanticIssue={id:randomUUID(),workflowId:a.workflowId,taskId:a.taskId,category,description,status:'PENDING',tries:0};
   this.store('scheduler_issues',i.id,i);return i;
  }
+ private currentHelpers(requesterId:string,attempts:Attempt[]):Attempt[]{
+  const superseded=new Set(attempts.map(a=>(a.details as Obj|undefined)?.continuationOf).filter(x=>typeof x==='string'));
+  return attempts.filter(a=>a.requesterAttemptId===requesterId&&!superseded.has(a.id));
+ }
+ private resumeHelpers(w:Workflow){
+  const attempts=this.domain.list<Attempt>('attempt',{workflowId:w.id});
+  for(const a of attempts.filter(a=>a.kind==='assistance'&&a.status==='CANCELLED'&&a.taskId&&['Yielded for specialist','Owner decision wait','Runtime stop'].includes(a.reason??''))){
+   if(attempts.some(x=>(x.details as Obj|undefined)?.continuationOf===a.id))continue;
+   const task=this.domain.get<Task>('task',a.taskId!);if(task.status!=='IN_PROGRESS'||this.domain.eligibility(task.id).reasons.some(r=>['OWNER_DECISION','DEPENDENCY','WORKFLOW_NOT_ACTIVE','PARENT_TERMINAL'].includes(r.code)))continue;
+   const children=this.currentHelpers(a.id,attempts);
+   if(children.some(active)||a.reason==='Yielded for specialist'&&(!children.length||children.some(c=>c.status!=='SUCCEEDED'||!this.reports(c.id).some(r=>r.action==='report_assistance_result'))))continue;
+   const continuation=this.reports(a.id).findLast(r=>r.action==='report_continuation');
+   const context={prior:continuation?.content??{reason:a.reason,outstanding:'Resume work from actual source state'},assistance:children.flatMap(c=>this.reports(c.id).filter(r=>r.action==='report_assistance_result')),decisions:this.domain.execute('decision.list',{workflowId:w.id})};
+   try{this.queue({workflowId:w.id,taskId:a.taskId,profileId:a.profileId,kind:'assistance',requesterAttemptId:a.requesterAttemptId,details:{continuationOf:a.id,resumeAttemptId:a.id},intent:{...this.intent(a),continuation:context}});}catch{/* visible through scheduler status; owner can reconfigure profile */}
+  }
+ }
  /** Queue only unresolved semantic work and first eligible primary attempts. Explicit retries are separate. */
  schedule():Attempt[]{
   for(const w of this.domain.list<Workflow>('workflow').filter(x=>x.status==='ACTIVE')){
+   this.resumeHelpers(w);
    for(const t of this.domain.list<Task>('task',{workflowId:w.id})){
     if(this.domain.eligibility(t.id).state!=='READY')continue;
     const attempts=this.domain.list<Attempt>('attempt',{taskId:t.id});
     const previous=attempts.filter(a=>a.kind==='implementation').at(-1);
     const events=this.domain.execute('event.list',{workflowId:w.id,taskId:t.id}) as {id:string;name:string;createdAt:string}[];
     const correction=events.findLast(e=>['task.reopened','task.revalidated','task.invalidated','task.configurationRevalidated'].includes(e.name));
-    const helpers=previous?attempts.filter(a=>a.requesterAttemptId===previous.id):[];
+    const helpers=previous?this.currentHelpers(previous.id,attempts):[];
     const continuation=previous&&this.reports(previous.id).findLast(r=>r.action==='report_continuation');
-    const canResume=previous&&previous.status==='CANCELLED'&&continuation&&helpers.length>0&&helpers.every(a=>a.status==='SUCCEEDED'&&this.reports(a.id).some(r=>r.action==='report_assistance_result'));
-    const trigger=canResume?'continuation:'+previous.id:correction?.id;
+    const assistanceDone=previous&&previous.status==='CANCELLED'&&continuation&&helpers.length>0&&helpers.every(a=>a.status==='SUCCEEDED'&&this.reports(a.id).some(r=>r.action==='report_assistance_result'));
+    const resumeEvent=previous&&this.domain.list<{id:string;createdAt:string;updatedAt:string;name:string}>('event',{workflowId:w.id}).findLast(e=>e.name==='workflow.resume'&&e.createdAt>=(previous.endedAt??''));
+    const continuationNeeded=previous&&previous.status==='CANCELLED'&&(assistanceDone||previous.reason==='Owner decision wait'||previous.reason==='Runtime stop'||(previous.reason==='Operator interruption'&&resumeEvent));
+    const trigger=continuationNeeded?'continuation:'+previous.id:correction?.id;
     if(previous&&(!trigger||attempts.some(a=>(a.details as Obj|undefined)?.triggerId===trigger)))continue;
     if(helpers.some(active))continue;
-    try{this.queue({workflowId:w.id,taskId:t.id,profileId:t.primaryAgent,kind:'implementation',details:{triggerId:trigger},intent:canResume?{continuation:{prior:continuation.content,assistance:helpers.flatMap(a=>this.reports(a.id).filter(r=>r.action==='report_assistance_result'))}}:undefined});}catch{/* visible through taskWaiting */}
+    const context=continuationNeeded?{prior:continuation?.content??{outstanding:'Recover from actual source state and prior evidence',reason:previous.reason},assistance:helpers.flatMap(a=>this.reports(a.id).filter(r=>r.action==='report_assistance_result')),decisions:this.domain.execute('decision.list',{workflowId:w.id})}:undefined;
+    try{this.queue({workflowId:w.id,taskId:t.id,profileId:t.primaryAgent,kind:'implementation',details:{triggerId:trigger,...(continuationNeeded?{resumeAttemptId:previous.id}:{})},intent:context?{continuation:context}:undefined});}catch{/* visible through taskWaiting */}
    }
    for(const i of this.issues().filter(x=>x.workflowId===w.id&&x.status==='PENDING'&&!x.attemptId)){
     const profile=this.project.listProfiles().find(p=>p.enabled&&p.role==='coordinator');

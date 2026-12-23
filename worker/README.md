@@ -1,0 +1,11 @@
+# Prepared Linux worker image contract
+
+The owner supplies a local Linux Docker image containing a supported, authenticated-at-runtime Claude Code CLI and the required project toolchains. Factory does not pull images, create databases/services, or install host dependencies. Configure the image in project execution settings. The CLI must support print/stream-json, model selection, exact system prompt file, strict HTTP MCP configuration, settings sources and session resume. Image and actual CLI behavior must be verified in the prepared environment before release.
+
+Every attempt uses a fresh named container, with Factory instance/attempt labels and the selected local image identity. No privileged container, Docker socket, host home or broad host mount. Linux uses explicit host networking so the existing loopback Task MCP endpoint and locally prepared services are reachable; this is not an isolated network sandbox. The host's ordinary UID/GID owns source writes. Factory never performs a recursive chown.
+
+Repository mapping is stable: each configured repository ID is mounted at `/workspace/<repository-id>`. Reference repositories and non-writing contexts are mounted read-only. Use separate temporary outputs when verifying a read-only source tree. Reusable package caches are under `/factory/cache` in the dedicated data home and are not cleared at worker removal. Provider session state under `/factory/state` is retained outside source control and reused only for a compatible explicit continuation.
+
+The engine passes a short-lived Task MCP credential via a private read-only session configuration file, removed when the attempt settles. Claude provider credentials are supplied at launch through explicit environment variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` or configured credential references delivered by the environment integration); no credentials baked into the image or stored in project source. Other service credentials follow the same configured project-level environment contract.
+
+Real Docker/Claude execution and host-network connectivity are required acceptance evidence. In an environment without Docker, capability is visibly blocked; no simulated worker is substituted.

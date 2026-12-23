@@ -463,7 +463,11 @@ export class Domain {
         if(kind==='assistance') {
           if(!requesterAttemptId)fail('INVALID_ASSISTANCE','Assistance requester required');
           let requester=this.get<Attempt>('attempt',requesterAttemptId);
-          if(requester.status!=='RUNNING'||requester.taskId!==taskId||requester.workflowId!==w.id||!['implementation','assistance'].includes(requester.kind))fail('INVALID_ASSISTANCE','Requester must be active on this task');
+          const details=p.details&&typeof p.details==='object'&&!Array.isArray(p.details)?p.details as Input:{};
+          const resumedId=optional(details.continuationOf,'continuationOf');
+          const prior=resumedId?this.get<Attempt>('attempt',resumedId):undefined;
+          const validContinuation=!!prior&&prior.kind==='assistance'&&prior.status==='CANCELLED'&&prior.requesterAttemptId===requesterAttemptId&&prior.taskId===taskId&&prior.workflowId===w.id&&prior.profileId===profileId&&!this.attempts(w.id).some(a=>(a.details as Input|undefined)?.continuationOf===prior.id);
+          if((requester.status!=='RUNNING'&&!validContinuation)||requester.taskId!==taskId||requester.workflowId!==w.id||!['implementation','assistance'].includes(requester.kind))fail('INVALID_ASSISTANCE','Requester must be active or a valid settled continuation on this task');
           for(;;) {
             if(requester.profileId===profileId)fail('ASSISTANCE_CYCLE','Repeated profile in assistance chain');
             if(!requester.requesterAttemptId)break;
