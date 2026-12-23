@@ -10,6 +10,6 @@ The project begins with a clean implementation and has no legacy migration or ba
 
 - [Manifesto](docs/Manifesto.md) — purpose, scope, responsibility boundaries and design principles.
 - [Architecture](docs/Architecture.md) — approved component boundaries and technology choices.
-- [Task Model](docs/TaskModel.md) — approved work, lifecycle, dependency and acceptance rules.
+- [Task Model](docs/TaskModel.md) — proposed work, agent collaboration, lifecycle, dependency and acceptance rules; awaiting final review.
 
 The task model, execution model, operator experience and implementation plan follow the approved architecture. The existing Factory repository is a technical reference, not an inherited implementation.
