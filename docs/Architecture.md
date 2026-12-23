@@ -1,6 +1,6 @@
 # AI Software Factory — Architecture
 
-**Status:** Architecture decisions approved. Implementation details belong to the Task Model, Execution Model and Operator Experience documents.
+**Status:** Approved architecture baseline for v0.3. Implementation details belong to the Task Model, Execution Model and Operator Experience documents; changes to approved architectural decisions require an explicit owner decision.
 
 Source of authority: [Manifesto](Manifesto.md).
 
