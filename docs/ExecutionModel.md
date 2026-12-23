@@ -12,7 +12,7 @@ Before starting, the owner supplies the data home, project and reference reposit
 |---|---|
 | Repositories | Identity, local path, reference baseline and applicable Git/delivery policy |
 | Environments and services | Prepared endpoints, environment, credential references and consuming configuration keys |
-| Execution | Worker image, maximum concurrent workers and practical session/operation deadlines |
+| Execution | Worker image, concurrent worker capacity (default 10, configurable) and practical session/operation deadlines |
 | Agent profiles | Role type, name, description, responsibilities, full system prompt, model, skills, tool preferences, execution context and limits |
 | Project policy | Applicable review, delivery, language and authorized execution rules |
 
@@ -30,7 +30,7 @@ Use the same configured project environment for all ordinary agents. No task/age
 
 Docker uses ordinary project mounts, read-only reference mounts and a configured route to prepared services and the host Task MCP endpoint. No privileged containers, Docker control socket or broad host-directory mounts for ordinary workers. The host is not a sandbox; enforce role/task responsibilities through instructions and review, and use simple read-only context where applicable. Allow normal project tools and dependencies; dependency restore and project-local build outputs are ordinary development, not infrastructure provisioning.
 
-The engine admits eligible work using approved scope, accepted dependencies, enabled profile, compatible write reservations and configured capacity. Container attempts and authorized host worker attempts consume worker slots; planning and coordination are separately measured host sessions, not disguised worker slots. A coordinator is single-flight. Investigation and planning are explicitly requested; they must not bypass the one-active-workflow rule. Show the actual queue and reason whenever work is not admitted.
+The engine admits eligible work using approved scope, accepted dependencies, enabled profile, compatible write reservations and configured capacity. Container attempts and authorized host worker attempts consume worker slots; planning and coordination are separately measured host sessions, not disguised worker slots. A coordinator is single-flight. Investigation and planning are explicitly requested; they must not bypass the one-active-workflow rule. Default worker capacity is 10 concurrent worker attempts, configurable without a fixed product-level ceiling. This is an admission ceiling, not a target; launch only useful eligible work. Do not introduce per-role worker quotas or automatic resource-throttling policies by default. Show the actual queue and reason whenever work is not admitted.
 
 ## 3. Agent sessions and context
 
