@@ -1,0 +1,146 @@
+# AI Software Factory — Architecture
+
+**Status:** Proposed for owner review. Implementation details belong to the Task Model, Execution Model and Operator Experience documents.
+
+Source of authority: [Manifesto](Manifesto.md).
+
+## 1. System boundary
+
+One Factory instance runs one prepared project on one development machine. Its data home, engine process, worker capacity and project workspace are dedicated to that project. A project may contain multiple source repositories and read-only reference repositories. No project registry, multi-project scheduler or distributed service is required.
+
+Factory is a development authority, not the owner of the project's infrastructure. The owner supplies the workspace, sources, toolchains, external services and credential references. Humans and external coding agents do not concurrently edit project source while Factory is active.
+
+## 2. Component overview
+
+```mermaid
+flowchart TB
+    O[Project owner / operator] --> UI[VS Code extension]
+    UI --> CLI[Factory CLI]
+    O --> CLI
+    CLI --> E[Engine — host process]
+    E --> DB[(Local SQLite store)]
+    E --> P[Planning agent — host]
+    E --> C[Coordinator — host]
+    E --> W[Implementation / verification workers — containers]
+    E --> H[Authorized host execution]
+    P --> MCP[Task MCP]
+    C --> MCP
+    W --> MCP
+    MCP --> E
+    W --> WS[Project repositories / read-only references]
+    H --> WS
+    W --> S[Prepared external services]
+    H --> S
+```
+
+All task commands pass through the engine's application/domain services. CLI and MCP are two interfaces to the same authority, not independent task engines. The extension is an operator client; it never writes the task database directly.
+
+| Component | Responsibility |
+|---|---|
+| Engine core | Task and plan rules, transactions, execution authorization, decisions, evidence, scheduling and resource reservations |
+| Runtime | Starts/stops agent processes and containers, tracks liveness, deadlines and exit outcomes |
+| Task MCP | Named task actions and role-appropriate task context for agent sessions |
+| Claude Code runner | Constructs configured agent sessions, supplies tools/context and collects outcomes |
+| Workspace and credentials | Maps repository paths, enforces access boundaries, resolves authorized execution inputs |
+| Operator interface | CLI commands and VS Code UI for planning, control, observations, decisions and reports |
+
+These are internal responsibilities of a modular engine, not six separately deployed services. Prefer simple modules and explicit interfaces over a generic plugin framework.
+
+## 3. Technology proposal
+
+| Area | Proposed choice |
+|---|---|
+| Engine, runtime, MCP, CLI | TypeScript / Node.js, one host runtime process |
+| Persistence | Embedded SQLite, single engine-owned database per instance |
+| Agent provider | Claude Code, with role-specific model configuration |
+| Worker runtime | Linux containers on Docker; isolated execution and bounded workspace access |
+| Operator interface | TypeScript VS Code extension, structured CLI responses |
+| Initial host target | Windows 11 / Docker Desktop; no additional host-platform implementation for v0.3 |
+
+TypeScript/Node.js and SQLite are the recommended starting point because the previous Factory has already exercised these tools, and the VS Code client uses TypeScript. This is a clean architecture, not a requirement to copy the old package tree, native helper or dependencies. In particular, no native addon, separate database server, generic provider adapter or custom message broker is assumed.
+
+The engine's implementation language is distinct from the language of a project it develops. For example, DelishPlate may target .NET 11 without requiring the engine to use .NET. Exact dependency versions, process controls and transport implementation are selected in the execution design against the supported host. This technology proposal requires owner approval.
+
+## 4. Single authoritative state store
+
+A local data home outside the project repositories contains configuration, the SQLite database, bounded execution logs and evidence references. One active engine owns state mutations for an instance; CLI, extension and agents use engine commands. Keep persistent facts in a single store rather than independent control/project stores requiring reconciliation.
+
+Persist only the information required for operation and traceability: approved input/plan references, tasks and dependencies, acceptance conditions, decisions, execution attempts, active reservations, evidence and relevant lifecycle events. Apply task/execution transitions atomically with their related records. No external database server, separate event-stream platform or event-sourced reconstruction framework.
+
+Task state and execution attempt state are distinct. A successful agent process does not automatically mean a task is complete. An accepted task is not automatically invalid merely because a later agent attempt ends. The Task Model must specify which results and evidence authorize each transition.
+
+## 5. Project workspace and source control
+
+Choose a shared local project workspace for the first version. This is viable because the Factory is the only active implementation authority, and it avoids branch-per-task worktrees, automatic merge orchestration and artificial task checkouts.
+
+- Each configured repository has a stable identity and location; references are read-only and pinned to an approved baseline. A task specifies its actual repository-relative read/write paths and shared resources.
+- Ordinary workers receive only their authorized workspace access; protect reference repositories, engine data, repository administration and other task outputs. Enforce the access boundary instead of relying solely on instructions. The concrete container/mount mechanism is an Execution Model decision; no assumption that a writable whole-repository mount enforces scopes.
+- The scheduler admits independent work only when declared file/resource scopes are compatible. Shared solution/package/contract files have owners and real sequencing. Reserve only what is needed while work is active; do not retain reservations of finished attempts indefinitely while awaiting unrelated acceptance.
+- Build and test outputs, caches and tool environments are kept out of source evidence and do not create routine reservation/checkpoint pressure. Never recursively hash an entire repository or ignored dependency tree on the engine loop.
+- Record the current relevant source baseline and exact submitted output/evidence. Reviewers must verify the intended submission, not a moving target. If a relevant output changes, re-evaluate its affected evidence and dependencies; do not re-run the entire project.
+- Keep project Git operations within the approved repository policy. Separate work by scope, not mandatory task branches. No automatic history rewrite, broad cleanup or overwrite of reference code. Multiple repositories are handled explicitly; no artificial distributed commit transaction.
+
+When a task fails with partial edits, preserve the affected work and prevent conflicting dependent execution until it is corrected or resolved through the existing owner decision. Do not silently discard source changes or block unrelated work. Detailed conflict, correction and commit rules belong in the Task/Execution Models.
+
+## 6. Planning, execution and acceptance
+
+The owner supplies approved document references and an implementation request or plan. Planning runs read-only against relevant source context and may request missing decisions. It produces the simplest valid task structure, including scopes, actual blocking dependencies and acceptance conditions.
+
+The owner approves the intended work and execution authority; publication and starting execution are explicit operator actions. Planning never starts workers or modifies source. A small task request uses the same model without requiring a whole-project replanning session. Change requests affecting approved scope require authorization of the affected work, not a new grant for unchanged tasks.
+
+The engine's scheduling loop is deterministic:
+
+1. Determine eligible work from approved scope, settled prerequisites, resources and instance capacity.
+2. Launch the appropriate configured worker; record its attempt and active reservations.
+3. Observe results, relevant evidence and execution outcome; free or retain protection only as required by the actual remaining work.
+4. Verify the submitted task output according to the approved verification policy. Accept automatically when required criteria are satisfied, unless owner acceptance is explicitly required.
+5. Make eligible downstream work available; if a task fails, target the defect or report an actionable blocker.
+
+Coordinator sessions deal with semantic decisions: meaningful decomposition, unresolved implementation issues, review interpretation and necessary owner questions. Ordinary scheduling, task-state transitions, capacity calculations, timeouts, lock release and displaying blockers neither require coordinator participation nor wait for its approval. Do not wake a coordinator simply because time has elapsed. Automatic retry is bounded and tied to a reason; failures requiring a decision produce a structured owner request rather than an unproductive loop.
+
+## 7. Execution environments and external services
+
+| Execution context | Work |
+|---|---|
+| Planning on host | Read approved source context, prepare plan; no implementation access |
+| Coordinator on host | Read task state and make authorized orchestration decisions; no source implementation |
+| Container worker | Code, project-owned configuration, local builds/tests and integration verification |
+| Verification worker | Review/test the subject output with required read access and isolated report/test outputs; no changes to implementation |
+| Authorized host execution | Native builds, device/GPU-dependent operations, application image builds or external deployment commands that genuinely require host access |
+
+Host execution must be expressly in the assigned task authority, operate as the ordinary local user and receive only the access necessary for its purpose. Host commands are not claimed to be sandboxed merely because launched by the engine. Protect the host from unrestricted ordinary container workers, privileged mounts and unrestricted infrastructure access. A CLI provider session must not automatically inherit unrelated tools, credentials or project hooks. The Execution Model defines the actual enforced boundaries and cleanup behavior.
+
+Services documentation supplies environment, endpoint, consumer, credential reference and expected configuration key. Resolve required credentials at execution using the selected host credential mechanism and provide only necessary values to the authorized application/tool; no values in model context, task data, evidence or repository files. A missing tool or credential blocks affected work, not independent work. External service readiness is limited to consumer connectivity and necessary authorized handshake. Factory does not provision or start underlying infrastructure.
+
+For CI/CD use the project's approved external provider and existing deployment targets. Treat queued external operations separately from active worker effort. Do not have a worker or coordinator continuously poll just to await a remote build. The runtime observes external completion by an appropriate bounded mechanism, holds only necessary resources and surfaces an actual timeout or failure. Production authorization is specific to approved release and target.
+
+## 8. Runtime and operator behavior
+
+The host engine remains responsive independently of agent or infrastructure operations. Blocking filesystem scans, container waits and remote calls must not occupy its command/heartbeat loop. Agent execution, verification, remote jobs and host processes are supervised independently.
+
+All waiting work is classifiable: prerequisite, reservation/capacity, external operation, required decision or actionable failure. The engine can expose its active attempts and their reasons without invoking another LLM. When nothing is running and work remains, a meaningful status or blocker must exist; never silently spin.
+
+Pause stops new admissions and settles or stops existing work according to the explicit operation. Stop/restart reconcile only actual in-flight executions and reservations; completed work remains completed. Do not leave orphaned process/container work capable of modifying the source after a cancelled attempt. Preserve partial edits and evidence; do not promise rollback of external side effects. Restart cannot be treated as proof of completion.
+
+The CLI provides structured project, plan, task, execution, decision and reporting commands. The extension presents the same data as actionable status, not a second state machine. Operator operations include approve/start, pause/resume/stop, answer decisions, request scoped changes, inspect evidence and review time reports. UI designs and precise command contracts belong in the Operator Experience document.
+
+## 9. Evidence and performance
+
+Quality checks are driven by the approved acceptance policy and actual task scope. Verify application code and relevant integration contracts, not third-party internals. Reuse exact current evidence. Independently verify the intended task outcome where required; do not automatically turn every subtask into another round of reviews and tests.
+
+Track elapsed task, subtask and phase time independently of attempt duration. Record planning/coordinator activity, worker summed and overlapping time, queue/reservation waits, external waiting, decisions and failures. Wall-clock elapsed is measured from actual lifecycle boundaries; parallel intervals are not additive. Owner waiting must be separate from Factory active time. Report actual pass/fail/blocked/not-run results.
+
+The first validation is real product implementation in a prepared workspace using the VS Code experience. DelishPlate is a candidate, not an engine-specific schema. Validate useful development progress, correct output and a small number of representative interruption/failure scenarios rather than hundreds of synthetic edge cases.
+
+## 10. Next design documents
+
+| Document | Decision boundary |
+|---|---|
+| TaskModel.md | Task/phase/subtask identity, state transitions, dependencies, completion, decisions and acceptance rules |
+| ExecutionModel.md | Startup/session/worker supervision, concrete access enforcement, reservation semantics, source evidence and recovery |
+| OperatorExperience.md | Wireframes, commands, status, decisions and reports |
+| TaskPlan.md | Small, ordered development deliverables and proportionate verification |
+
+Installation, packaging and upgrade instructions are separate operational documentation. No legacy migration, generic plugin system, managed services platform, multi-project UI or multi-provider abstraction is planned.
+
+The manifesto governs this proposal. Confirm the technology stack and shared-workspace approach before deriving implementation tasks.
