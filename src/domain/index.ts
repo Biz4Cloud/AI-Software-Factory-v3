@@ -251,6 +251,20 @@ export class Domain {
     return task;
   }
 
+  /** Called by the owner configuration command inside its shared write transaction. */
+  revalidateConfiguration(ids: Set<string>, reason: string, requireOwnerAcceptance: boolean): void {
+    for(const id of ids){
+      const t=this.get<Task>('task',id),w=this.get<Workflow>('workflow',t.workflowId);
+      this.mutable(w);this.assertSettled(t);
+      if(t.status==='CANCELLED')continue;
+      if(t.status==='COMPLETED'||t.status==='IN_REVIEW')this.reopenTask(t,reason);
+      const current=this.get<Task>('task',id);
+      if(requireOwnerAcceptance&&!current.parentId)current.humanAcceptance=true;
+      this.put('task',current);
+      this.event(w.id,'task.configurationRevalidated',{taskId:id,reason});
+    }
+  }
+
   execute(command: string, raw: unknown = {}): unknown {
     const p = obj(raw);
     const id = () => text(p.id,'id');

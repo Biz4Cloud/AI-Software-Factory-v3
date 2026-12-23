@@ -1,0 +1,69 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const exec = promisify(execFile);
+const cli = fileURLToPath(new URL('../dist/cli/main.js', import.meta.url));
+
+test('runtime applies project commands, protects active scope and persists configuration', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-project-runtime-'));
+  const home = join(root, 'home');
+  const app = join(root, 'app');
+  const other = join(root, 'other');
+  await Promise.all([app, other].map(path => mkdir(path)));
+  const run = (...args) => exec(process.execPath, [cli, ...args, '--data-home', home]);
+  const command = async (name, payload = {}) => {
+    const response = JSON.parse((await run('command', name, '--json', JSON.stringify(payload))).stdout);
+    assert.equal(response.ok, true);
+    return response.data;
+  };
+  const repositories = [
+    { id: 'app', path: app, kind: 'project', baseline: 'app-initial', git: { autoPush: false } },
+    { id: 'other', path: other, kind: 'project', baseline: 'other-initial', git: { autoPush: false } },
+  ];
+  const services = [{ id: 'db', name: 'Database', environment: 'development', endpoint: 'postgresql://db.internal:5432', credentials: [{ mechanism: 'environment', reference: 'DB_CREDENTIAL', configKey: 'DB_PASSWORD' }] }];
+  const revisedOther = [repositories[0], { ...repositories[1], baseline: 'other-revised' }];
+  try {
+    await run('runtime', 'start');
+    await command('project.configure', { name: 'Integration project', repositories, services, execution: { workerImage: 'prepared-worker' } });
+    const profile = await command('project.createProfile', { templateId: 'development', overrides: { name: 'Backend', systemPrompt: 'Custom complete prompt', model: 'opus' } });
+    const preview = await command('project.preview', { id: profile.id, context: { taskId: 'task', attemptId: 'attempt' } });
+    assert.deepEqual(preview.project.services, services);
+    assert.equal(preview.task.attemptId, undefined);
+    assert.equal(preview.protocol.attemptId, 'attempt');
+    assert.equal(preview.systemPrompt, 'Custom complete prompt');
+    await command('workflow.create', { id: 'plan', title: 'Project work', type: 'PLAN' });
+    await command('task.create', { id: 'task', workflowId: 'plan', title: 'App change', description: 'Only modify application', scope: { writes: [{ repoId: 'app', path: 'src' }] }, deliverables: ['Outcome'], acceptanceCriteria: [{ id: 'AC', description: 'Outcome verified' }], executionMode: 'DIRECT', primaryAgent: profile.id });
+    await command('workflow.approve', { id: 'plan' });
+    await command('workflow.start', { id: 'plan' });
+    await assert.rejects(command('project.configure', { repositories: [{ ...repositories[0], baseline: 'app-revised' }, repositories[1]] }), error => {
+      const body = JSON.parse(error.stdout);
+      return body.ok === false && /settle affected work/i.test(body.error.message);
+    });
+    assert.equal((await command('project.get')).repositories[0].baseline, 'app-initial');
+    const unchangedScope = await command('project.configure', { repositories: revisedOther, execution: { capacity: 12 } });
+    assert.equal(unchangedScope.repositories[1].baseline, 'other-revised');
+    assert.equal(unchangedScope.execution.capacity, 12);
+    await run('runtime', 'stop');
+    await run('runtime', 'start');
+    assert.equal((await command('project.get')).repositories[1].baseline, 'other-revised');
+    assert.equal((await command('project.profile', { id: profile.id })).systemPrompt, 'Custom complete prompt');
+    await command('workflow.pause', { id: 'plan' });
+    const authorized = [{ ...repositories[0], baseline: 'app-revalidated' }, revisedOther[1]];
+    await assert.rejects(command('project.configure', { repositories: authorized, revalidation: { taskIds: ['other'], reason: 'Wrong scope' } }));
+    await command('project.configure', { repositories: authorized, revalidation: { taskIds: ['task'], reason: 'Owner confirms updated baseline' } });
+    assert.equal((await command('task.get', { id: 'task' })).status, 'PENDING');
+    assert.equal((await command('project.get')).repositories[0].baseline, 'app-revalidated');
+    await command('workflow.cancel', { id: 'plan', reason: 'Test lifecycle complete' });
+    const revisedApp = [{ ...repositories[0], baseline: 'app-revised' }, revisedOther[1]];
+    assert.equal((await command('project.configure', { repositories: revisedApp })).repositories[0].baseline, 'app-revised');
+  } finally {
+    await run('runtime', 'stop').catch(() => {});
+    await rm(root, { recursive: true, force: true });
+  }
+});

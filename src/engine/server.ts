@@ -2,7 +2,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Store } from './store.js';
 import { clearEndpoint, portFor, publishEndpoint, type Endpoint } from './home.js';
-import { Domain } from '../domain/index.js';
+import { Domain, type Workflow, type Attempt, type Task } from '../domain/index.js';
+import { ProjectConfigStore } from '../project/config.js';
 import { VERSION, type RuntimeStatus } from '../contracts/runtime.js';
 
 export interface Engine {
@@ -47,6 +48,7 @@ export async function serve(home: string): Promise<Engine> {
   let status: RuntimeStatus['state'] = 'STOPPED';
   let store: Store | undefined;
   let domain: Domain | undefined;
+  let project: ProjectConfigStore | undefined;
   let runId: number | undefined;
   let stopping: Promise<void> | undefined;
   const result = (): RuntimeStatus => ({ state: status, version: VERSION, dataHome: home, pid: process.pid, startedAt: address.startedAt, now: new Date().toISOString() });
@@ -66,7 +68,15 @@ export async function serve(home: string): Promise<Engine> {
       }
       void commandInput(req).then(({ command, input }) => {
         if (status !== 'RUNNING' || !domain) throw new Error('Engine is not running');
-        const output = domain.execute(command, input);
+        let output: unknown;
+        if(command==='project.configure'){
+          store!.db.exec('BEGIN IMMEDIATE');
+          try{output=project!.dispatch(command,input);store!.db.exec('COMMIT');}
+          catch(e){store!.db.exec('ROLLBACK');throw e;}
+        }else if(command.startsWith('project.'))output=project!.dispatch(command,input);
+        else if(command==='task.create'&&project!.get().policy.requireOwnerAcceptance&&input&&typeof input==='object'&&!('parentId' in input))output=domain.execute(command,{...input,humanAcceptance:true});
+        else if(command==='task.edit'&&project!.get().policy.requireOwnerAcceptance&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&!domain.get<Task>('task',input.id).parentId&&'patch' in input&&input.patch&&typeof input.patch==='object')output=domain.execute(command,{...input,patch:{...input.patch,humanAcceptance:true}});
+        else output=domain.execute(command, input);
         json(res, 200, { ok: true, data: output ?? null });
       }).catch(e => {
         if (!res.headersSent && !res.destroyed) json(res, 400, { ok: false, error: { code: 'COMMAND_FAILED', message: e instanceof Error ? e.message : String(e) } });
@@ -103,6 +113,26 @@ export async function serve(home: string): Promise<Engine> {
   try {
     store = new Store(home);
     domain = new Domain(store.db);
+    project = new ProjectConfigStore(store.db, { dataHome: home, canChangeMaterial: (before,after,changes,authorization) => {
+      const changedRepos = new Set([...before.repositories,...after.repositories]
+        .filter(r=>JSON.stringify(before.repositories.find(x=>x.id===r.id))!==JSON.stringify(after.repositories.find(x=>x.id===r.id))).map(r=>r.id));
+      const global = changes.some(x=>x!=='repositories') || [...before.repositories,...after.repositories].some(r=>changedRepos.has(r.id)&&r.kind==='reference');
+      const d=domain!, ids=new Set<string>();
+      const open=d.list<Workflow>('workflow').filter(w=>w.status!=='COMPLETED'&&w.status!=='CANCELLED');
+      const tasks=d.list<Task>('task').filter(t=>open.some(w=>w.id===t.workflowId)&&t.approved&&t.status!=='CANCELLED');
+      for(const t of tasks)if(global||t.scope.writes.some(p=>changedRepos.has(p.repoId))||t.references.length>0||t.scope.writes.length===0)ids.add(t.id);
+      // Propagate revalidation to assembled parent outcomes and consumers, not unrelated siblings.
+      let grew=true;while(grew){grew=false;for(const t of tasks){if(ids.has(t.id))continue;if(t.dependencies.some(p=>ids.has(p))||tasks.some(c=>c.parentId===t.id&&ids.has(c.id))||(t.parentId&&tasks.find(p=>p.id===t.parentId)?.dependencies.some(p=>ids.has(p)))){ids.add(t.id);grew=true;}}}
+      const live=d.list<Attempt>('attempt').filter(a=>open.some(w=>w.id===a.workflowId)&&['RUNNING','QUEUED'].includes(a.status));
+      if(live.some(a=>!a.taskId||ids.has(a.taskId)||tasks.some(t=>t.id===a.taskId&&t.parentId&&ids.has(t.parentId))))return false;
+      if(!ids.size)return true;
+      if(!authorization||typeof authorization!=='object'||!('taskIds' in authorization)||!Array.isArray(authorization.taskIds)||!('reason' in authorization)||typeof authorization.reason!=='string'||!authorization.reason.trim())return false;
+      if(authorization.taskIds.length!==ids.size||[...ids].some(id=>!Array.isArray(authorization.taskIds)||!authorization.taskIds.includes(id)))throw new Error('Confirm affected task IDs: '+[...ids].join(', '));
+      if(tasks.some(t=>ids.has(t.id)&&t.scope.writes.some(p=>!after.repositories.some(r=>r.id===p.repoId&&r.kind==='project'&&r.baseline))))throw new Error('Affected task scope must resolve to configured project repositories and approved baselines');
+      if(open.some(w=>w.status==='ACTIVE'&&tasks.some(t=>ids.has(t.id)&&t.workflowId===w.id)))throw new Error('Pause affected workflow and settle attempts before material revalidation');
+      d.revalidateConfiguration(ids,authorization.reason,after.policy.requireOwnerAcceptance);
+      return true;
+    }});
     runId = store.beginRun(process.pid, address.startedAt);
     status = 'RUNNING';
     await publishEndpoint(home, address);
