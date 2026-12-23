@@ -1,5 +1,7 @@
 # AI Software Factory — Manifesto
 
+**Status:** Approved product baseline for v0.3. Scope changes require an explicit owner decision.
+
 ## 1. Purpose
 
 AI Software Factory turns an approved software project into working, verified software with minimal necessary human intervention. It coordinates development, verification, delivery and authorized deployment. Its purpose is software production, not project discovery, technology selection or infrastructure administration.
@@ -135,10 +137,10 @@ DevOps develops application build, test, packaging, delivery and deployment auto
 | Documentation language | English | Project documentation, task/subtask definitions, acceptance criteria, technical reports and commit messages |
 | Communication language | English | Owner-facing planning and Work Request conversation, progress, decisions, blockers, task comments and acceptance summaries |
 | Code language | English | Source identifiers and code comments; preserve required external names |
-| Engine internal language | English | State/error codes, MCP tool names, configuration keys and agent system instructions |
+| Engine internal language | English | State/error codes, MCP tool names, configuration keys and engine-generated protocol instructions |
 | UI language | VS Code locale | Operator interface; independent of project documentation and communication language |
 
-Documentation and communication language are independently configurable for the project. Preserve source facts, literal code, external identifiers and stable machine-readable values. No translation agent or mandatory translation pipeline.
+Documentation and communication language are independently configurable for the project. Built-in agent system prompts are supplied in English and remain fully editable in project profiles; the engine's protocol language is separate. Preserve source facts, literal code, external identifiers and stable machine-readable values. No translation agent or mandatory translation pipeline.
 
 ## 10. Execution and quality principles
 
