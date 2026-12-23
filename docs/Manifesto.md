@@ -45,7 +45,7 @@ Preparation is the responsibility of the project owner/architect, optionally usi
 | Repositories and environment | Prepared source baselines, reference locations and ready development tools |
 | PoC conclusions | Approved decisions, reusable code, model artifacts, fixtures and evidence where needed |
 | Language settings | Documentation and communication languages |
-| Agent roles and skills | Enabled roles, their responsibilities, approved project skill references and model choices |
+| Agent configuration | Any project-specific expectations or skill references; select and configure agent profiles in Factory, not a mandatory handoff document |
 
 These are logical source roles, not mandatory filenames. Existing documents may satisfy multiple roles. Use one authoritative source per decision, concise modular documents and relevant references, not duplicated instructions or revision diaries. These documentation requirements apply to Task Plan Execution; they are not a prerequisite checklist for every Work Request.
 
@@ -62,9 +62,9 @@ Read-only work starts from the current project context and the owner's natural-l
 
 Once the owner approves a solution, translate only the affected work into the simplest executable task or tasks. Do not require a full project plan, a separate Work Request scheduler or an artificial implementation task for a discussion. The request and relevant agreed decisions provide the work scope and acceptance intent; no separate planning document is required. Both workflows share applicable existing project standards, execution, review, acceptance, records and reporting.
 
-Both workflows use a project agent and skill configuration established at handoff. Declare enabled agent roles, their responsibilities and limits, model choices, applicable skill references and execution contexts. The Factory supplies a small default role/skill catalog; the owner can accept it or select project-specific additions. A Work Request may use these defaults without a separate agent document or complete task plan.
+Both workflows use the same agent profiles configured in the Factory for the project. The Factory provides built-in agent templates and starter skills. At project setup the owner selects and copies the relevant templates, accepts the default profiles or creates customized profiles from them. The owner can edit profile names, descriptions, role instructions, responsibilities, model, assigned skills, tool preferences, execution context and limits within the engine's supported authority. The selected agent profiles are project configuration, not a mandatory handoff document. Project-specific expectations and skill references may be supplied alongside the handoff. A Work Request can use the configured default profiles without any formal handoff package.
 
-A role defines what the agent does; a skill supplies relevant working knowledge or a procedure. Project-provided skills are explicit, accessible references, assigned only to roles or work that need them. Do not invent roles, load every skill for every session, or use a skill to grant tools, credentials or write scope. Agent and skill configuration is separate from execution authority.
+A role defines what the agent does; a skill supplies relevant working knowledge or a procedure. Project-provided skills are explicit, accessible references, assigned only to roles or work that need them. Do not automatically invent roles, load every skill for every session, or use role or skill text to grant tools, credentials or write scope. Built-in templates remain a starting point; project-local edits must not modify the base templates or bypass engine-enforced role boundaries. Agent and skill configuration is separate from execution authority.
 
 External preparation is not Factory execution: do not fabricate task completion or acceptance records for it. Missing prerequisites block affected work with a clear owner action; independent authorized work may continue.
 
