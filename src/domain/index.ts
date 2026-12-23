@@ -276,12 +276,18 @@ export class Domain {
     const getTypes: Record<string,RecordType> = {'workflow.get':'workflow','task.get':'task','phase.get':'phase','attempt.get':'attempt','decision.get':'decision','submission.get':'submission'};
     if (getTypes[command]) return this.get(getTypes[command]!,id());
     if (command === 'task.eligibility') return this.eligibility(id());
-    this.db.exec('BEGIN IMMEDIATE');
+    // Trusted internal workflow composition may own an outer transaction.
+    const nested=this.db.isTransaction;
+    this.db.exec(nested?'SAVEPOINT domain_command':'BEGIN IMMEDIATE');
     try {
       const value = this.mutate(command,p);
-      this.db.exec('COMMIT');
+      this.db.exec(nested?'RELEASE domain_command':'COMMIT');
       return value;
-    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    } catch (e) {
+      if(nested)this.db.exec('ROLLBACK TO domain_command; RELEASE domain_command');
+      else this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
   private mutate(command: string,p: Input): unknown {
     const id = () => text(p.id,'id');

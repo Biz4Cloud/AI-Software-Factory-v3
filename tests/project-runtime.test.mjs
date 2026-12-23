@@ -37,10 +37,12 @@ test('runtime applies project commands, protects active scope and persists confi
     assert.equal(preview.task.attemptId, undefined);
     assert.equal(preview.protocol.attemptId, 'attempt');
     assert.equal(preview.systemPrompt, 'Custom complete prompt');
-    await command('workflow.create', { id: 'plan', title: 'Project work', type: 'PLAN' });
-    await command('task.create', { id: 'task', workflowId: 'plan', title: 'App change', description: 'Only modify application', scope: { writes: [{ repoId: 'app', path: 'src' }] }, deliverables: ['Outcome'], acceptanceCriteria: [{ id: 'AC', description: 'Outcome verified' }], executionMode: 'DIRECT', primaryAgent: profile.id });
-    await command('workflow.approve', { id: 'plan' });
-    await command('workflow.start', { id: 'plan' });
+    const imported=await command('plan.import', { id: 'plan', title: 'Project work', sourceRef:'TaskPlan.md', tasks:[{ id: 'task', title: 'App change', description: 'Only modify application', scope: { writes: [{ repoId: 'app', path: 'src' }] }, deliverables: ['Outcome'], acceptanceCriteria: [{ id: 'AC', description: 'Outcome verified' }], executionMode: 'DIRECT', primaryAgent: profile.id }] });
+    assert.equal(imported.workflow.status,'DRAFT');
+    await command('plan.edit',{id:'plan',taskId:'task',patch:{description:'Modify only app source'}});
+    await command('workflow.approve', { id: 'plan' }); // Low-level alias applies plan validation.
+    const start=JSON.parse((await run('plan','start','--json',JSON.stringify({id:'plan'}))).stdout);
+    assert.equal(start.data.status,'ACTIVE');
     await assert.rejects(command('project.configure', { repositories: [{ ...repositories[0], baseline: 'app-revised' }, repositories[1]] }), error => {
       const body = JSON.parse(error.stdout);
       return body.ok === false && /settle affected work/i.test(body.error.message);

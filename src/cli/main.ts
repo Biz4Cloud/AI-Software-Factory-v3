@@ -24,6 +24,12 @@ if (jsonIndex >= 0) {
   payload = JSON.parse(args[jsonIndex + 1]!);
   args.splice(jsonIndex, 2);
 }
+const jsonFileIndex=args.indexOf('--json-file');
+if(jsonFileIndex>=0){
+  if(jsonIndex>=0||!args[jsonFileIndex+1])throw Error('Use only one of --json and --json-file PATH');
+  payload=JSON.parse(await readFile(args[jsonFileIndex+1]!,'utf8'));
+  args.splice(jsonFileIndex,2);
+}
 const command = args.join(' ');
 const print = (data: unknown) => console.log(JSON.stringify(data));
 async function call(home: string, path: string, method = 'GET'): Promise<RuntimeStatus | undefined> {
@@ -52,13 +58,14 @@ async function listenerExists(port: number): Promise<boolean> {
 }
 async function main() {
   if (command === '--version' || command === 'version') { print({ version: VERSION }); return; }
-  if (args[0] === 'command' && args.length === 2) {
+  const direct=args.length===2&&['plan','request','task','phase','workflow','decision','project','scheduler','session','delivery','service','external'].includes(args[0]!);
+  if ((args[0] === 'command' && args.length === 2)||direct) {
     const home = await dataHome(input);
     const endpoint = await readEndpoint(home);
     if (!endpoint) throw new Error('Runtime is stopped');
     const response = await fetch('http://127.0.0.1:' + endpoint.port + '/command', {
       method: 'POST', headers: { authorization: 'Bearer ' + endpoint.token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: args[1], input: payload }), signal: AbortSignal.timeout(10000)
+      body: JSON.stringify({ command: direct?args.join('.'):args[1], input: payload }), signal: AbortSignal.timeout(10000)
     });
     const result = await response.json() as { ok: boolean };
     print(result);
@@ -66,7 +73,7 @@ async function main() {
     return;
   }
   if (!['runtime start', 'runtime status', 'runtime stop', 'runtime serve'].includes(command)) {
-    print({ error: 'Usage: factory runtime start|status|stop [--data-home PATH]' }); process.exitCode = 2; return;
+    print({ error: 'Usage: factory runtime start|status|stop or factory command <operation> [--json JSON|--json-file PATH] [--data-home PATH]' }); process.exitCode = 2; return;
   }
   const home = await dataHome(input);
   if (command === 'runtime serve') {
