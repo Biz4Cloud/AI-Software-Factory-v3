@@ -1,6 +1,6 @@
 # AI Software Factory — Task Model
 
-**Status:** Proposed for owner review. The approved [Manifesto](Manifesto.md) and [Architecture](Architecture.md) govern this document.
+**Status:** Approved task model baseline for v0.3. The approved [Manifesto](Manifesto.md) and [Architecture](Architecture.md) govern this document.
 
 ## 1. Work and identity
 
@@ -38,9 +38,11 @@ A task definition contains only the information necessary to execute and accept 
 | Scope | Intended repository-qualified write paths and exclusive shared resources; read-only work needs no write reservation |
 | Dependencies | Actual prerequisites; not an artificial sequence of unrelated tasks |
 | Acceptance | Observable criteria, necessary checks and any explicitly required owner acceptance |
-| Execution | DIRECT or DECOMPOSED, appropriate enabled agent profile(s), and any required host/external authority |
+| Execution | DIRECT or DECOMPOSED, appropriate enabled agent profile(s), and any required host execution or other explicitly controlled operation |
 
-Subtasks define their own outcomes, intended scopes, real internal dependencies and evidence. They must collectively fit the approved parent scope and acceptance intent. Shared files, such as solution files, central package configuration and shared contracts, must be accounted for explicitly. Missing capability, access or material scope is a blocker, not permission to work around project standards.
+All agents assigned to work may use the resources, tools and prepared services of the configured project environment without task- or agent-specific access lists, service grants or routine approvals. Intended write scope and exclusive resource reservations coordinate conflicting changes; they do not restrict ordinary resource or service access. Role responsibilities, review, project environment boundaries and explicit authorization of controlled operations remain applicable.
+
+Subtasks define their own outcomes, intended scopes, real internal dependencies and evidence. They must collectively fit the approved parent scope and acceptance intent. Shared files, such as solution files, central package configuration and shared contracts, must be accounted for explicitly. A missing project prerequisite, capability or material scope is a blocker, not permission to work around project standards.
 
 Prefer DIRECT when one implementation role can deliver the outcome. DECOMPOSED is for distinct responsibilities, execution contexts or useful parallelism. The decomposed parent owns the outcome and its acceptance; it does not launch duplicate implementation work. Subtasks execute directly and are accepted based on their own applicable criteria. Parent-level independent review covers the assembled result; do not mandate an additional independent review of every subtask unless applicable policy or risk requires it. Verification attempts are not subtasks merely because a different agent performs them.
 
