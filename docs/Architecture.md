@@ -1,6 +1,6 @@
 # AI Software Factory — Architecture
 
-**Status:** Proposed for owner review. Implementation details belong to the Task Model, Execution Model and Operator Experience documents.
+**Status:** Architecture decisions approved. Implementation details belong to the Task Model, Execution Model and Operator Experience documents.
 
 Source of authority: [Manifesto](Manifesto.md).
 
@@ -41,25 +41,25 @@ All task commands pass through the engine's application/domain services. CLI and
 | Runtime | Starts/stops agent processes and containers, tracks liveness, deadlines and exit outcomes |
 | Task MCP | Named task actions and role-appropriate task context for agent sessions |
 | Claude Code runner | Constructs configured agent sessions using the declared role, model, relevant skills and authorized tools/context; collects outcomes |
-| Workspace and credentials | Maps repository paths, enforces access boundaries, resolves authorized execution inputs |
+| Workspace and credentials | Maps shared repository paths, records intended write scopes, resolves authorized credential inputs |
 | Operator interface | CLI and VS Code UI for task plan execution, Work Request conversation, control, observations, decisions and reports |
 
 These are internal responsibilities of a modular engine, not six separately deployed services. Prefer simple modules and explicit interfaces over a generic plugin framework.
 
-## 3. Technology proposal
+## 3. Technology stack
 
-| Area | Proposed choice |
+| Area | Choice |
 |---|---|
 | Engine, runtime, MCP, CLI | TypeScript / Node.js, one host runtime process |
 | Persistence | Embedded SQLite, single engine-owned database per instance |
 | Agent provider | Claude Code, with model selection per configured agent profile |
-| Worker runtime | Linux containers on Docker; isolated execution and bounded workspace access |
+| Worker runtime | Linux containers on Docker; shared project source access and read-only reference repositories |
 | Operator interface | TypeScript VS Code extension, structured CLI responses |
 | Initial host target | Windows 11 / Docker Desktop; no additional host-platform implementation for v0.3 |
 
-TypeScript/Node.js and SQLite are the recommended starting point because the previous Factory has already exercised these tools, and the VS Code client uses TypeScript. This is a clean architecture, not a requirement to copy the old package tree, native helper or dependencies. In particular, no native addon, separate database server, generic provider adapter or custom message broker is assumed.
+TypeScript/Node.js and SQLite are the selected foundation because the previous Factory has already exercised these tools, and the VS Code client uses TypeScript. This is a clean architecture, not a requirement to copy the old package tree, native helper or dependencies. In particular, no native addon, separate database server, generic provider adapter or custom message broker is assumed.
 
-The engine's implementation language is distinct from the language of a project it develops. For example, DelishPlate may target .NET 11 without requiring the engine to use .NET. Exact dependency versions, process controls and transport implementation are selected in the execution design against the supported host. This technology proposal requires owner approval.
+The engine's implementation language is distinct from the language of a project it develops. For example, DelishPlate may target .NET 11 without requiring the engine to use .NET. Exact dependency versions, process controls and transport implementation are selected in the execution design against the supported host.
 
 ## 4. Single authoritative state store
 
@@ -73,11 +73,11 @@ Task state and execution attempt state are distinct. A successful agent process 
 
 Choose a shared local project workspace for the first version. This is viable because the Factory is the only active implementation authority, and it avoids branch-per-task worktrees, automatic merge orchestration and artificial task checkouts.
 
-- Each configured repository has a stable identity and location; references are read-only and pinned to an approved baseline. A task specifies its actual repository-relative read/write paths and shared resources.
-- Ordinary workers receive only their authorized workspace access; protect reference repositories, engine data, repository administration and other task outputs. Enforce the access boundary instead of relying solely on instructions. The concrete container/mount mechanism is an Execution Model decision; no assumption that a writable whole-repository mount enforces scopes.
-- The scheduler admits independent work only when declared file/resource scopes are compatible. Shared solution/package/contract files have owners and real sequencing. Reserve only what is needed while work is active; do not retain reservations of finished attempts indefinitely while awaiting unrelated acceptance.
+- Each configured repository has a stable identity and location; references are read-only and pinned to an approved baseline. A task specifies its intended repository-relative write paths and shared resources; agents can read the entire project workspace.
+- All agents can access the project repositories for reading. Implementation agents work in the same writable project workspace without per-task path mounts, file ACLs or native scope-enforcement helpers. Role/task instructions define intended changes; planning, investigation and review do not modify implementation. Use simple read-only access for read-only execution contexts where applicable. References remain read-only; engine state, unrelated host files and credentials are not exposed as writable project resources. This is a trusted development environment, not a per-task security sandbox.
+- The scheduler admits independent work when intended write scopes and shared resources are compatible. All agents may inspect project source; read access does not acquire a broad workspace lock. Shared solution/package/contract files have real ownership and sequencing. Logical reservations coordinate work; they are not access-control boundaries. Finished attempts do not retain reservations indefinitely while awaiting unrelated acceptance.
 - Build and test outputs, caches and tool environments are kept out of source evidence and do not create routine reservation/checkpoint pressure. Never recursively hash an entire repository or ignored dependency tree on the engine loop.
-- Record the current relevant source baseline and exact submitted output/evidence. Reviewers must verify the intended submission, not a moving target. If a relevant output changes, re-evaluate its affected evidence and dependencies; do not re-run the entire project.
+- Record the relevant source baseline, observed changes and submitted evidence using lightweight source-control information and targeted checks. Code Reviewer checks actual relevant edits against intended scope. Unexpected edits prevent acceptance of affected work until corrected or resolved; Security Reviewer handles security-relevant deviations. Do not rerun unrelated reviews or automatically revert changes. A shared workspace permits observation of unexpected changes but cannot always prove which concurrent agent made them; report ambiguity honestly and resolve only affected work. Verify the intended submission, not a moving target; if relevant output changes, re-evaluate its affected evidence.
 - Keep project Git operations within the approved repository policy. Separate work by scope, not mandatory task branches. No automatic history rewrite, broad cleanup or overwrite of reference code. Multiple repositories are handled explicitly; no artificial distributed commit transaction.
 
 When a task fails with partial edits, preserve the affected work and prevent conflicting dependent execution until it is corrected or resolved through the existing owner decision. Do not silently discard source changes or block unrelated work. Detailed conflict, correction and commit rules belong in the Task/Execution Models.
@@ -128,11 +128,11 @@ Both Task Plan Execution and Work Request use the same project-local agent profi
 
 A host executor is an authorized execution context, not a reason to create a separate subtask for every command. A suitably skilled role can perform read-only Work Request investigation without becoming a new mandatory investigation role. Agent sessions load only relevant role instructions, assigned skills and current task context.
 
-An agent template defines the role type and initial profile properties. A project copy contains an editable name, description, responsibilities/instructions, model, selected skills, tool preferences, execution context and limits. The owner can create additional profiles from a template, change every supported profile property and enable/disable profiles as needed. Engine-enforced functional role/capability rules and approved execution scope are not editable prompt text. Preserve built-in templates; changes to the project copy apply to subsequent launches, not an already running agent session.
+An agent template defines the role type and initial profile properties. A project copy contains an editable name, description, responsibilities/instructions, model, selected skills, tool preferences, execution context and limits. The owner can create additional profiles from a template, change every supported profile property and enable/disable profiles as needed. Engine-enforced command, credential and execution authority rules are not editable prompt text; task write scope is a work and review contract, not a filesystem restriction. Preserve built-in templates; changes to the project copy apply to subsequent launches, not an already running agent session.
 
 A skill describes reusable knowledge, a procedure, a project pattern or a reference example; it does not grant additional authority. Provide built-in starter skills; the owner may select, add or replace project skill references, including approved skill documents in reference repositories. Project-provided requirements may guide profile selection but need not duplicate the profile configuration in handoff. No automatically discovered executable plugins.
 
-A Work Request uses the same preselected profiles and requires no new agent catalog document. For either workflow, planning or coordination selects an appropriate enabled profile when semantic judgment is needed. The engine validates that assignment and launches the configured model and allowed relevant skills; no model substitution is implied by scheduling. If a necessary capability is missing, ask the owner to configure it rather than silently create a new profile. Do not require every development or verification specialty for each task, and do not load unrelated instructions. The engine still enforces actual task scope, tool access, credentials and required verification regardless of role/skill text. Exact configuration fields and role assignment rules belong to the Execution Model.
+A Work Request uses the same preselected profiles and requires no new agent catalog document. For either workflow, planning or coordination selects an appropriate enabled profile when semantic judgment is needed. The engine validates that assignment and launches the configured model and allowed relevant skills; no model substitution is implied by scheduling. If a necessary capability is missing, ask the owner to configure it rather than silently create a new profile. Do not require every development or verification specialty for each task, and do not load unrelated instructions. The engine still controls execution authority, tool access, credential delivery and required verification; task write-scope compliance is checked through code review and targeted Security Reviewer intervention rather than per-task file permissions. Exact configuration fields and role assignment rules belong to the Execution Model.
 
 ## 8. Execution environments and external services
 
@@ -145,7 +145,7 @@ A Work Request uses the same preselected profiles and requires no new agent cata
 | Verification worker | Review/test the subject output with required read access and isolated report/test outputs; no changes to implementation |
 | Authorized host execution | Native builds, device/GPU-dependent operations, application image builds or external deployment commands that genuinely require host access |
 
-Host execution must be expressly in the assigned task authority, operate as the ordinary local user and receive only the access necessary for its purpose. Host commands are not claimed to be sandboxed merely because launched by the engine. Protect the host from unrestricted ordinary container workers, privileged mounts and unrestricted infrastructure access. A CLI provider session must not automatically inherit unrelated tools, credentials or project hooks. The Execution Model defines the actual enforced boundaries and cleanup behavior.
+Host execution must be expressly in the assigned task authority, operate as the ordinary local user and receive only the access necessary for its purpose. Host commands are not claimed to be sandboxed merely because launched by the engine. Protect the host from unrestricted ordinary container workers, privileged mounts and unrestricted infrastructure access. A CLI provider session must not automatically inherit unrelated tools, credentials or project hooks. The Execution Model defines ordinary process/container boundaries, project access and cleanup behavior, not a new per-task sandbox.
 
 Project services documentation or equivalent Factory configuration supplies relevant environment, endpoint, consumer, credential reference and expected configuration key. Work Requests use available service configuration directly and do not require a separate Services.md document. Resolve required credentials at execution using the selected host credential mechanism and provide only necessary values to the authorized application/tool; no values in model context, task data, evidence or repository files. A missing tool or credential blocks affected work, not independent work. External service readiness is limited to consumer connectivity and necessary authorized handshake. Factory does not provision or start underlying infrastructure.
 
@@ -180,4 +180,4 @@ Validate real planned implementation in a prepared workspace and a representativ
 
 Installation, packaging and upgrade instructions are separate operational documentation. No legacy migration, generic plugin system, managed services platform, multi-project UI or multi-provider abstraction is planned.
 
-The manifesto governs this proposal. Confirm the technology stack and shared-workspace approach before deriving implementation tasks.
+The approved manifesto and architecture govern the next design documents. Define the detailed task contracts and execution behavior before deriving implementation tasks.
