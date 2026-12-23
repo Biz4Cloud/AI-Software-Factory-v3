@@ -1,0 +1,28 @@
+{
+  "name": "ai-software-factory",
+  "displayName": "AI Software Factory",
+  "publisher": "Biz4Cloud",
+  "description": "Operate the local, single-project AI Software Factory engine.",
+  "version": "0.3.0",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Other"],
+  "main": "./src/extension.cjs",
+  "activationEvents": ["onView:factory.navigation", "onCommand:factory.open"],
+  "contributes": {
+    "viewsContainers": {"activitybar": [{"id":"factory","title":"Factory","icon":"media/factory.svg"}]},
+    "views": {"factory":[{"id":"factory.navigation","name":"Factory","icon":"media/factory.svg"}]},
+    "commands": [{"command":"factory.open","title":"Factory: Open"},{"command":"factory.refresh","title":"Factory: Refresh"}],
+    "viewsWelcome":[{"view":"factory.navigation","contents":"[Open Factory](command:factory.open)"}],
+    "configuration": {
+      "title":"AI Software Factory",
+      "properties": {
+        "factory.cliPath":{"type":"string","default":"factory","description":"Factory executable on PATH, or absolute path to the engine dist/cli/main.js entry point."},
+        "factory.nodePath":{"type":"string","default":"node","description":"Node.js 24 executable used when cliPath is a JavaScript entry point."},
+        "factory.dataHome":{"type":"string","default":"","description":"Absolute Factory data home for this prepared project. Empty uses the CLI default."},
+        "factory.refreshSeconds":{"type":"number","default":8,"minimum":3,"maximum":60,"description":"Refresh interval for the visible operational view."}
+      }
+    }
+  },
+  "scripts":{"check":"node --check src/extension.cjs && node --check src/core.cjs && node --check src/views/overview.cjs && node --check src/views/plan.cjs && node --check src/views/task.cjs"},
+  "license":"UNLICENSED"
+}

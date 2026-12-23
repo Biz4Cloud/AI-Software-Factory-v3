@@ -1,0 +1,14 @@
+# AI Software Factory for VS Code
+
+Local operator UI for a prepared single-project Factory engine. It uses the engine's structured CLI over a child process, not an independent database or scheduler.
+
+## Development use
+
+1. Build the engine at the repository root (`npm run build`).
+2. Open VS Code in extension development mode with `code --extensionDevelopmentPath=<absolute-path-to-extensions/vscode>` (run this from a machine with VS Code installed).
+3. In VS Code settings set `factory.cliPath` to the absolute engine `dist/cli/main.js` entry point, or a directly executable Factory launcher. Set `factory.nodePath` to Node.js 24 if needed, and `factory.dataHome` to the prepared Factory data home.
+4. Open **Factory** from the Activity Bar. Use the Overview to start the runtime, then Task Plan to import a Markdown proposal or structured JSON and work with its editable draft.
+
+No engine installation, credentials or external service provisioning are performed by this extension. Configure those in the prepared runtime outside the extension. Native VS Code/real engine journeys require a supported machine, a prepared project and working providers.
+
+Local source checks: `npm run check` and `node --test tests/*.test.cjs` in this package. These do not start VS Code or a provider.
