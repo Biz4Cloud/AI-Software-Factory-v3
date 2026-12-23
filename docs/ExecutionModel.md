@@ -16,7 +16,7 @@ Before starting, the owner supplies the data home, project and reference reposit
 | Agent profiles | Role type, name, description, responsibilities, full system prompt, model, skills, tool preferences, execution context and limits |
 | Project policy | Applicable review, delivery, language and authorized execution rules |
 
-Use the same configured project environment for all ordinary agents. No task/agent service allowlists, resource grants or per-task credential approval. Keep production and development/test environments distinct. Configuration changes affect subsequent launches; do not silently change an active session's model, instructions or environment. A reduced capacity limits new admissions without terminating running attempts.
+Use the same configured project environment for all ordinary agents. No task/agent service allowlists, resource grants or per-task credential approval. Keep production and development/test environments distinct. Ordinary profile, model, prompt, skills, limit and capacity changes affect subsequent launches only; do not silently change an active session's instructions or environment. A reduced capacity limits new admissions without terminating running attempts. Changes to repository paths or approved source baselines, shared service environments or material review/delivery policy require affected work to pause and settle safely before application. Revalidate only affected prerequisites, current evidence and approved scope/authority; apply the existing amendment rule when necessary. Unrelated eligible work remains unaffected.
 
 ## 2. Execution contexts and admission
 
