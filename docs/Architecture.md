@@ -42,7 +42,7 @@ All task commands pass through the engine's application/domain services. CLI and
 | Task MCP | Named task actions and role-appropriate task context for agent sessions |
 | Claude Code runner | Constructs configured agent sessions, supplies tools/context and collects outcomes |
 | Workspace and credentials | Maps repository paths, enforces access boundaries, resolves authorized execution inputs |
-| Operator interface | CLI commands and VS Code UI for planning, control, observations, decisions and reports |
+| Operator interface | CLI and VS Code UI for task plan execution, maintenance conversation, control, observations, decisions and reports |
 
 These are internal responsibilities of a modular engine, not six separately deployed services. Prefer simple modules and explicit interfaces over a generic plugin framework.
 
@@ -65,7 +65,7 @@ The engine's implementation language is distinct from the language of a project 
 
 A local data home outside the project repositories contains configuration, the SQLite database, bounded execution logs and evidence references. One active engine owns state mutations for an instance; CLI, extension and agents use engine commands. Keep persistent facts in a single store rather than independent control/project stores requiring reconciliation.
 
-Persist only the information required for operation and traceability: approved input/plan references, tasks and dependencies, acceptance conditions, decisions, execution attempts, active reservations, evidence and relevant lifecycle events. Apply task/execution transitions atomically with their related records. No external database server, separate event-stream platform or event-sourced reconstruction framework.
+Persist only information required for operation and traceability: approved input/plan references, relevant planning/maintenance conversation context and findings, tasks and dependencies, acceptance conditions, decisions, execution attempts, active reservations, evidence and relevant lifecycle events. Keep project context available across interaction turns; do not reread the full documentation on every response. Apply task/execution transitions atomically with their related records. No external database server, separate event-stream platform or event-sourced reconstruction framework.
 
 Task state and execution attempt state are distinct. A successful agent process does not automatically mean a task is complete. An accepted task is not automatically invalid merely because a later agent attempt ends. The Task Model must specify which results and evidence authorize each transition.
 
@@ -82,11 +82,23 @@ Choose a shared local project workspace for the first version. This is viable be
 
 When a task fails with partial edits, preserve the affected work and prevent conflicting dependent execution until it is corrected or resolved through the existing owner decision. Do not silently discard source changes or block unrelated work. Detailed conflict, correction and commit rules belong in the Task/Execution Models.
 
-## 6. Planning, execution and acceptance
+## 6. Operator workflows, execution and acceptance
 
-The owner supplies approved document references and an implementation request or plan. Planning runs read-only against relevant source context and may request missing decisions. It produces the simplest valid task structure, including scopes, actual blocking dependencies and acceptance conditions.
+The Factory has two operator workflows sharing one project, one task model, one scheduler and one execution/verification system. The operator selects the intended workflow; an investigation message must never be interpreted as permission to implement.
 
-The owner approves the intended work and execution authority; publication and starting execution are explicit operator actions. Planning never starts workers or modifies source. A small task request uses the same model without requiring a whole-project replanning session. Change requests affecting approved scope require authorization of the affected work, not a new grant for unchanged tasks.
+### Task Plan Execution
+
+For new project development or a planned enhancement, the owner supplies approved document references and the proposed task plan. Planning reads relevant source context, raises missing decisions and produces the simplest valid executable structure, including scopes, real blocking dependencies and acceptance conditions. The owner approves the intended work and execution authority, and starts execution explicitly. Planning does not modify source or launch implementation work. Factory executes approved tasks autonomously and reports progress.
+
+### Maintenance
+
+1. Establish relevant current project context and provide a short status summary to the owner. Accept a natural-language problem statement without requiring a task plan.
+2. Investigate existing application behavior using read-only source access and approved non-destructive diagnostics. Analysis agents may collect targeted evidence without source-write or deployment authority. Do not treat diagnosis as a change request or provision missing tooling/services.
+3. Present observed facts, hypotheses, alternatives, recommendation and material risks. Preserve enough conversation and evidence to continue the discussion when the owner corrects an assumption or redirects investigation. Do not start an implementation merely because an agent proposes a fix.
+4. On explicit approval of the solution and work scope, translate the agreed correction into one direct task or the few necessary tasks and execute using the shared engine. A clearly specified and authorized routine fix can omit exploratory analysis. An unresolved investigation or findings-only request can end without implementation.
+5. Verify the relevant change and report results to the owner. Further feedback can continue the maintenance conversation.
+
+Maintenance is not a second engine, a mandatory phase tree or a separate investigation product. Use the existing Claude Code runner and engine-owned conversation context to support planning, read-only investigation and operator interaction; grant only the appropriate capabilities. Investigation attempts may be recorded for traceability and timing, but must not imply accepted implementation or manufacture implementation tasks. A scope change requires approval only for affected work. Interaction details belong to the Operator Experience and Execution Model.
 
 The engine's scheduling loop is deterministic:
 
@@ -103,6 +115,7 @@ Coordinator sessions deal with semantic decisions: meaningful decomposition, unr
 | Execution context | Work |
 |---|---|
 | Planning on host | Read approved source context, prepare plan; no implementation access |
+| Maintenance investigation | Read permitted source and run authorized non-destructive diagnostics in an appropriate execution context; no project-source changes or deployment |
 | Coordinator on host | Read task state and make authorized orchestration decisions; no source implementation |
 | Container worker | Code, project-owned configuration, local builds/tests and integration verification |
 | Verification worker | Review/test the subject output with required read access and isolated report/test outputs; no changes to implementation |
@@ -122,15 +135,15 @@ All waiting work is classifiable: prerequisite, reservation/capacity, external o
 
 Pause stops new admissions and settles or stops existing work according to the explicit operation. Stop/restart reconcile only actual in-flight executions and reservations; completed work remains completed. Do not leave orphaned process/container work capable of modifying the source after a cancelled attempt. Preserve partial edits and evidence; do not promise rollback of external side effects. Restart cannot be treated as proof of completion.
 
-The CLI provides structured project, plan, task, execution, decision and reporting commands. The extension presents the same data as actionable status, not a second state machine. Operator operations include approve/start, pause/resume/stop, answer decisions, request scoped changes, inspect evidence and review time reports. UI designs and precise command contracts belong in the Operator Experience document.
+The CLI provides structured project, plan, task, execution, decision and reporting commands. The extension presents the same data as actionable status, not a second state machine. Provide distinct entry points for task plan execution and maintenance discussion. Operator operations include approve/start, pause/resume/stop, submit and redirect an investigation, explicitly authorize a maintenance solution, answer decisions, inspect evidence and review time reports. UI designs and precise command contracts belong in the Operator Experience document.
 
 ## 9. Evidence and performance
 
 Quality checks are driven by the approved acceptance policy and actual task scope. Verify application code and relevant integration contracts, not third-party internals. Reuse exact current evidence. Independently verify the intended task outcome where required; do not automatically turn every subtask into another round of reviews and tests.
 
-Track elapsed task, subtask and phase time independently of attempt duration. Record planning/coordinator activity, worker summed and overlapping time, queue/reservation waits, external waiting, decisions and failures. Wall-clock elapsed is measured from actual lifecycle boundaries; parallel intervals are not additive. Owner waiting must be separate from Factory active time. Report actual pass/fail/blocked/not-run results.
+Track elapsed task, subtask and phase time independently of attempt duration. Record planning/coordinator/maintenance investigation activity, worker summed and overlapping time, queue/reservation waits, external waiting, decisions and failures. Wall-clock elapsed is measured from actual lifecycle boundaries; parallel intervals are not additive. Owner waiting must be separate from Factory active time. Report actual pass/fail/blocked/not-run results.
 
-The first validation is real product implementation in a prepared workspace using the VS Code experience. DelishPlate is a candidate, not an engine-specific schema. Validate useful development progress, correct output and a small number of representative interruption/failure scenarios rather than hundreds of synthetic edge cases.
+Validate real planned implementation in a prepared workspace and a representative maintenance conversation from diagnosis and owner direction to an authorized correction using the VS Code experience. DelishPlate is a candidate, not an engine-specific schema. Validate useful development progress, correct output and a small number of representative interruption/failure scenarios rather than hundreds of synthetic edge cases.
 
 ## 10. Next design documents
 
