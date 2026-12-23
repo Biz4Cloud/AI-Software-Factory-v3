@@ -1,6 +1,6 @@
 # AI Software Factory — Operator Experience
 
-**Status:** Proposed for owner review. Governed by the approved [Manifesto](Manifesto.md), [Architecture](Architecture.md), [Task Model](TaskModel.md) and [Execution Model](ExecutionModel.md).
+**Status:** Approved operator experience baseline for v0.3. Changes to approved operator experience decisions require an explicit owner decision. Governed by the approved [Manifesto](Manifesto.md), [Architecture](Architecture.md), [Task Model](TaskModel.md) and [Execution Model](ExecutionModel.md).
 
 ## 1. Operator principles
 
