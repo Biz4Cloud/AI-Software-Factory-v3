@@ -13,12 +13,12 @@ The initial engine target is 0.3.0. Start from a clean design and repository; th
 - Coordinator executes on the host; implementation workers execute in containers. Host-only work is explicitly authorized and limited to its purpose.
 - Use Task MCP for agent interaction with task state. The deterministic engine owns durable task state, dependency scheduling, scope reservations, execution lifecycle, admission, timeouts and interrupted execution handling.
 - Agents interpret requirements, plan implementation, write code, verify results and propose technical resolutions. Do not spend model sessions on decisions the engine can determine directly.
-- Claude Code is the initial coding agent. Models are configurable by role, including planning, coordination, implementation and review. Support for multiple coding-agent providers or a generic orchestration platform is not a requirement.
+- Claude Code is the initial coding agent. Models are configured on project agent profiles, including planning, coordination, implementation and review profiles. Support for multiple coding-agent providers or a generic orchestration platform is not a requirement.
 - A VS Code extension provides a human operator interface. An operator should not need another LLM to operate or diagnose the Factory.
 
 ## 3. Project and repository model
 
-A project is one logical workspace and task plan, not necessarily one Git repository. Monorepo and multi-repository layouts are both valid; Factory does not prescribe or transform the repository topology.
+A project is one logical workspace containing its configured repositories, references and project settings, not necessarily one Git repository. A Task Plan is an input to Task Plan Execution, not part of the definition of a project; Work Requests do not require one. Monorepo and multi-repository layouts are both valid; Factory does not prescribe or transform the repository topology.
 
 | Repository type | Purpose | Access |
 |---|---|---|
@@ -27,7 +27,7 @@ A project is one logical workspace and task plan, not necessarily one Git reposi
 
 Project repositories and reference repositories are provided by the owner, with their locations and approved source baselines. A task identifies the affected repository and paths; dependencies can cross repositories. Shared contracts and files require explicit ownership and coordination. Source control operations follow the approved policy of each project repository.
 
-Use reference code and templates as approved inputs; do not modify the source reference, replace it without permission or automatically synchronize new versions. Adapt code integrated into the project only within the assigned scope. No template catalog, generator or synchronization platform is required.
+Use reference code and templates as approved inputs; do not modify the source reference, replace it without permission or automatically synchronize new versions. Adapt code integrated into the project only within the assigned scope. No application/reference-template catalog, generator or synchronization platform is required. This does not exclude the small built-in agent-template catalog used for configuring agents.
 
 ## 4. Project preparation and handoff
 
@@ -60,7 +60,7 @@ A Work Request requires only an accessible project repository, the owner's natur
 
 Read-only work starts from the current project context and the owner's natural-language request. Read-only investigation of existing software, including non-destructive diagnostics within approved access, is in scope. Findings distinguish observed evidence, hypotheses and solution options. The owner can redirect further investigation before any source change. A known, explicitly authorized correction may proceed directly to implementation; a problem description or request to investigate is not implementation authorization. An investigation may end with findings alone.
 
-Once the owner approves a solution, translate only the affected work into the simplest executable task or tasks. Do not require a full project plan, a separate Work Request scheduler or an artificial implementation task for a discussion. The request and relevant agreed decisions provide the work scope and acceptance intent; no separate planning document is required. Both workflows share applicable existing project standards, execution, review, acceptance, records and reporting.
+Once the owner approves a solution and explicitly authorizes its implementation, translate only the affected work into the simplest executable task or tasks. Retain the approved solution, scope, constraints and relevant rejected alternatives with that Work Request; approval of one request does not authorize another request or any rejected alternative. Do not require a full project plan, a separate Work Request scheduler or an artificial implementation task for a discussion. The request and relevant agreed decisions provide the work scope and acceptance intent; no separate planning document is required. Both workflows share applicable existing project standards, execution, review, acceptance, records and reporting.
 
 Both workflows use the same agent profiles configured in the Factory for the project. The Factory provides built-in agent templates and starter skills. At project setup the owner selects and copies the relevant templates, accepts the default profiles or creates customized profiles from them. The owner can edit profile names, descriptions, role instructions, responsibilities, model, assigned skills, tool preferences, execution context and limits within the engine's supported authority. The selected agent profiles are project configuration, not a mandatory handoff document. Project-specific expectations and skill references may be supplied alongside the handoff. A Work Request can use the configured default profiles without any formal handoff package.
 
@@ -74,7 +74,8 @@ External preparation is not Factory execution: do not fabricate task completion 
 |---|---|
 | Planning | Translate approved task plans and authorized Work Request solutions into executable tasks with valid scopes, dependencies and acceptance evidence |
 | Work Request investigation | Examine existing application problems, present evidence and alternatives, and continue the directed discussion without unapproved source changes |
-| Coordination | Assign roles/models, select DIRECT execution or justified subtasks, schedule parallel work, track progress |
+| Coordination | Resolve semantic execution issues, choose appropriate enabled agent profiles when agent judgment is needed, and propose DIRECT execution or justified subtasks |
+| Scheduling | The deterministic engine evaluates prerequisites, reservations and capacity, launches configured profiles and tracks execution lifecycle |
 | Implementation | Create and change application code, modules, configuration and application-owned database schemas/migrations |
 | Integration | Implement adapters and consume prepared services, store accounts and third-party APIs using approved access |
 | Build and verification | Restore dependencies, build/package applications and verify project-owned behavior and contracts |
@@ -110,7 +111,7 @@ The human is the project owner/operator, not a parallel developer. The Factory i
 
 - The owner provides prepared inputs, defines requirements, approves relevant scope and makes material decisions. The owner can inspect code, use the application, report defects, provide feedback, request changes and pause or resume work.
 - The owner and external LLMs do not edit project source or disrupt active environments while Factory is developing. If external development is necessary, stop Factory and treat the changed source as a separate preparation input requiring an explicitly approved baseline before work resumes. Automatic reconciliation is out of scope.
-- The Factory handles ordinary in-scope implementation choices and defect correction. Owner decisions are required for changes to product behavior, architecture, material dependencies, acceptance criteria, scope, permissions, external expenditure, risky/destructive operations and production release.
+- The Factory handles ordinary in-scope implementation choices and defect correction. Owner decisions are required for material changes outside the already approved product behavior, architecture, dependencies, acceptance criteria, scope and permissions, and for unauthorized external expenditure, risky/destructive operations and production release. Do not ask again about an already approved decision.
 - Planning, Work Request investigation and implementation are distinct. Approve the intended implementation and authority before execution. A scope change requires approval of the affected work; do not require repeated authorization of unchanged work.
 - Normal task and subtask decisions and acceptances are automatic when their approved criteria and required checks are met. Human acceptance is required only where the project policy or the approved task calls for it.
 - Ask once with a concrete question, options and recommendation. Pending decisions and blockers must be visible; a comment cannot substitute for a required decision or authorization.
@@ -122,7 +123,7 @@ DevOps develops application build, test, packaging, delivery and deployment auto
 - Continuous integration runs within approved project policy. Delivery to test/staging or registries may run automatically under approved policy and environment access.
 - Production deployment requires explicit authorization of the release and target. Actions within it may run automatically, without redundant per-command approval.
 - Build/signing providers, registries, targets, accounts and credentials are supplied as prerequisites. Distinguish external queue waits, failures and unavailable services. Do not repeatedly rebuild, poll or provision to hide a blocker.
-- Credentials are stored outside source control using the selected environment credential mechanism, such as Windows Credential Manager. Services documentation contains endpoint, environment, credential reference and expected configuration key, never secret values.
+- Credentials are stored outside source control using the selected environment credential mechanism, such as Windows Credential Manager. Required service access is described by the project's applicable services documentation or equivalent Factory project configuration, containing endpoint, environment, credential reference and expected configuration key, never secret values. A Work Request may use supplied service configuration directly; it does not require a Services.md file.
 - Resolve only the access required by the authorized consumer. Do not expose secrets to LLM prompts, task records, logs, reports or source control. Development/test must not inadvertently consume production credentials or data. Enforce necessary isolation and least access without adding unrelated security complexity.
 
 ## 9. Language
