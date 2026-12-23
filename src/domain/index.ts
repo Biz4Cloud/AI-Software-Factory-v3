@@ -313,8 +313,11 @@ export class Domain {
           for (const child of this.children(t)) { if (child.status!=='CANCELLED') { child.approved=true; this.put('task',child); } }
         }
         if (w.status==='DRAFT') w.status='APPROVED';
+        const resumingRequest = w.status==='PAUSED' && w.type==='REQUEST' && bool(p.start,'start',true);
         if (w.type==='REQUEST' && bool(p.start,'start',true)) { this.requireOtherSettled(w.id); w.status='ACTIVE'; w.startedAt??=now(); }
-        this.put('workflow',w); this.event(w.id,'workflow.approved',{taskIds:chosen,authorization:p.authorization}); this.updatePhaseAndWorkflow(w); return this.get<Workflow>('workflow',w.id);
+        this.put('workflow',w); this.event(w.id,'workflow.approved',{taskIds:chosen,authorization:p.authorization});
+        if(resumingRequest)this.event(w.id,'workflow.resume');
+        this.updatePhaseAndWorkflow(w); return this.get<Workflow>('workflow',w.id);
       }
       case 'workflow.start':
       case 'workflow.resume': {
@@ -480,8 +483,11 @@ export class Domain {
           let requester=this.get<Attempt>('attempt',requesterAttemptId);
           const details=p.details&&typeof p.details==='object'&&!Array.isArray(p.details)?p.details as Input:{};
           const resumedId=optional(details.continuationOf,'continuationOf');
+          const retryOf=optional(details.retryOf,'retryOf');
           const prior=resumedId?this.get<Attempt>('attempt',resumedId):undefined;
-          const validContinuation=!!prior&&prior.kind==='assistance'&&prior.status==='CANCELLED'&&prior.requesterAttemptId===requesterAttemptId&&prior.taskId===taskId&&prior.workflowId===w.id&&prior.profileId===profileId&&!this.attempts(w.id).some(a=>(a.details as Input|undefined)?.continuationOf===prior.id);
+          const validRetry=!!prior&&retryOf===resumedId&&['FAILED','CANCELLED'].includes(prior.status)&&(requester.status==='RUNNING'||requester.status==='CANCELLED'&&requester.reason==='Yielded for specialist');
+          const validContinuation=!!prior&&prior.kind==='assistance'&&(retryOf?validRetry:prior.status==='CANCELLED')&&prior.requesterAttemptId===requesterAttemptId&&prior.taskId===taskId&&prior.workflowId===w.id&&prior.profileId===profileId&&!this.attempts(w.id).some(a=>(a.details as Input|undefined)?.continuationOf===prior.id);
+          if((resumedId||retryOf)&&!validContinuation)fail('INVALID_ASSISTANCE','Retry/continuation must supersede a settled, matching assistance attempt exactly once');
           if((requester.status!=='RUNNING'&&!validContinuation)||requester.taskId!==taskId||requester.workflowId!==w.id||!['implementation','assistance'].includes(requester.kind))fail('INVALID_ASSISTANCE','Requester must be active or a valid settled continuation on this task');
           for(;;) {
             if(requester.profileId===profileId)fail('ASSISTANCE_CYCLE','Repeated profile in assistance chain');

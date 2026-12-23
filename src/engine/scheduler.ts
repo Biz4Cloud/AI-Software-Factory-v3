@@ -264,6 +264,25 @@ export class Scheduler {
    case 'scheduler.cancelQueued':{const id=str(p.id,'attempt id');if(this.domain.get<Attempt>('attempt',id).status!=='QUEUED')throw Error('Only a queued attempt can be cancelled without process settlement');return this.settle(id,'CANCELLED',str(p.reason,'reason'));}
    case 'scheduler.status':return {attempts:this.domain.list<Attempt>('attempt').filter(a=>a.status==='QUEUED').map(a=>({id:a.id,reasons:this.waiting(a)})),tasks:this.domain.list<Task>('task').map(t=>this.taskWaiting(t)),reservations:this.reservations.list(),issues:this.issues()};
    case 'scheduler.reports':return this.reports(typeof p.attemptId==='string'?p.attemptId:undefined);
+   case 'scheduler.retryAttempt':{
+    const previous=this.domain.get<Attempt>('attempt',str(p.id,'attempt id'));
+    const reason=str(p.reason,'retry reason');
+    if(!['FAILED','CANCELLED'].includes(previous.status)||!previous.taskId||!['implementation','verification','assistance'].includes(previous.kind))throw Error('Retry requires settled failed/cancelled task attempt; use workflow or issue controls for other attempts');
+    const task=this.domain.get<Task>('task',previous.taskId),w=this.domain.get<Workflow>('workflow',previous.workflowId);
+    if(w.status!=='ACTIVE')throw Error('Resume the workflow before retrying');
+    const history=this.domain.list<Attempt>('attempt',{taskId:task.id});
+    if(history.some(a=>['QUEUED','RUNNING'].includes(a.status)&&a.kind===previous.kind&&a.profileId===previous.profileId))throw Error('Matching attempt already queued or running');
+    if(previous.kind==='implementation'&&this.domain.eligibility(task.id).state!=='READY')throw Error('Task is not ready; resolve its current blockers');
+    if(previous.kind==='implementation'&&this.currentHelpers(previous.id,history).some(active))throw Error('Settle active assistance before retrying its requester');
+    if(previous.kind==='verification'&&(task.status!=='IN_REVIEW'||previous.submissionId!==task.submissionId))throw Error('Verification candidate changed; use current review');
+    if(previous.kind==='assistance'){
+     const requester=previous.requesterAttemptId?this.domain.get<Attempt>('attempt',previous.requesterAttemptId):undefined;
+     if(task.status!=='IN_PROGRESS'||!requester||!(requester.status==='RUNNING'||requester.status==='CANCELLED'&&requester.reason==='Yielded for specialist'))throw Error('Assistance requester is neither active nor yielded for specialist; resolve specialist continuation through the task');
+     if(history.some(a=>(a.details as Obj|undefined)?.continuationOf===previous.id))throw Error('Assistance already has a continuation; retry the latest settled attempt');
+    }
+    const context={reason,priorAttemptId:previous.id,prior:this.reports(previous.id),instruction:'Continue only current authorized scope from actual source and evidence'};
+    return this.queue({workflowId:w.id,taskId:task.id,profileId:previous.profileId,kind:previous.kind,requesterAttemptId:previous.requesterAttemptId,details:{resumeAttemptId:previous.id,retryOf:previous.id,triggerId:'manual:'+previous.id,...(previous.kind==='assistance'?{continuationOf:previous.id}:{}),context},intent:{...this.intent(previous),continuation:context}});
+   }
    case 'scheduler.retryIssue':return this.retryIssue(str(p.id,'id'),str(p.reason,'reason'));
    default:throw Error('Unknown scheduler command');
   }

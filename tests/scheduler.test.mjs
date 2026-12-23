@@ -64,3 +64,29 @@ test('actual SDK client calls localhost Task MCP and records scoped progress; ex
   assert.equal(response.status,401);
  }finally{await client.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));db.close();}
 });
+
+test('targeted failed-helper retry preserves requester and scope, then resumes a yielded primary after the replacement succeeds',()=>{
+ const {db,d,s,task,activate}=setup(1);
+ try{
+  task('a','src');activate();
+  const [primary]=s.schedule();
+  const previous=s.requestAssistance(primary,{profileId:'devops',desiredResult:'Fix build',writes:[{repoId:'repo',path:'src/build'}]});
+  s.report(primary,'report_continuation',{completed:'Prepared build',outstanding:'Need specialist',reason:'Yield'});
+  s.settle(primary.id,'CANCELLED','Yielded for specialist');s.admit();
+  s.report(d.get('attempt',previous.id),'report_progress',{message:'Build failure diagnosed'});
+  s.settle(previous.id,'FAILED','Tool unavailable');
+  assert.equal(s.schedule().length,0);
+  const retry=s.dispatch('scheduler.retryAttempt',{id:previous.id,reason:'Tool restored'});
+  assert.equal(retry.requesterAttemptId,primary.id);assert.equal(retry.details.continuationOf,previous.id);assert.equal(retry.details.retryOf,previous.id);
+  assert.deepEqual(s.intent(retry).writes,s.intent(previous).writes);
+  assert.equal(s.intent(retry).continuation.prior[0].content.message,'Build failure diagnosed');
+  assert.throws(()=>s.dispatch('scheduler.retryAttempt',{id:previous.id,reason:'Duplicate'}),/already/);
+  assert.deepEqual(s.admit().map(a=>a.id),[retry.id]);
+  s.report(d.get('attempt',retry.id),'report_assistance_result',{result:'Build fixed'});
+  s.settle(retry.id,'SUCCEEDED');
+  assert.throws(()=>s.dispatch('scheduler.retryAttempt',{id:previous.id,reason:'Old attempt'}),/already/);
+  const [resumed]=s.schedule();
+  assert.equal(resumed.kind,'implementation');assert.equal(resumed.details.resumeAttemptId,primary.id);
+  assert.equal(s.intent(resumed).continuation.assistance[0].content.result,'Build fixed');
+ }finally{db.close();}
+});

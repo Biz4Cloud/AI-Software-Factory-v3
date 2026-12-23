@@ -58,7 +58,7 @@ async function listenerExists(port: number): Promise<boolean> {
 }
 async function main() {
   if (command === '--version' || command === 'version') { print({ version: VERSION }); return; }
-  const direct=args.length===2&&['plan','request','task','phase','workflow','decision','project','scheduler','session','delivery','service','external'].includes(args[0]!);
+  const direct=args.length===2&&['plan','request','task','phase','workflow','decision','project','scheduler','session','delivery','service','external','report'].includes(args[0]!);
   if ((args[0] === 'command' && args.length === 2)||direct) {
     const home = await dataHome(input);
     const endpoint = await readEndpoint(home);

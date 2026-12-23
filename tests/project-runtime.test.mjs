@@ -43,6 +43,8 @@ test('runtime applies project commands, protects active scope and persists confi
     await command('workflow.approve', { id: 'plan' }); // Low-level alias applies plan validation.
     const start=JSON.parse((await run('plan','start','--json',JSON.stringify({id:'plan'}))).stdout);
     assert.equal(start.data.status,'ACTIVE');
+    const report=await command('report.get',{workflowId:'plan'});
+    assert.equal(report.scope.workflowId,'plan'); assert.equal(report.rows.length,1);
     await assert.rejects(command('project.configure', { repositories: [{ ...repositories[0], baseline: 'app-revised' }, repositories[1]] }), error => {
       const body = JSON.parse(error.stdout);
       return body.ok === false && /settle affected work/i.test(body.error.message);

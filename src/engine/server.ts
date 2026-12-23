@@ -10,6 +10,7 @@ import { ProcessSupervisor, type ProcessResult } from '../runtime/process.js';
 import { ClaudeHostRunner } from '../agents/session.js';
 import { WorkRequests } from '../workflows/request.js';
 import { PlanWorkflow } from '../workflows/plan.js';
+import { Reports } from './report.js';
 import { ExternalIntegration } from './external.js';
 import { GitDelivery } from '../delivery/git.js';
 import { DockerWorkerRunner, assistanceYields } from '../runtime/docker.js';
@@ -65,6 +66,7 @@ export async function serve(home: string): Promise<Engine> {
   let docker: DockerWorkerRunner | undefined;
   let git: GitDelivery | undefined;
   let external: ExternalIntegration | undefined;
+  let reports: Reports | undefined;
   let plans:PlanWorkflow|undefined;
   let requests:WorkRequests|undefined;
   let observerTimer: ReturnType<typeof setInterval> | undefined;
@@ -185,6 +187,7 @@ export async function serve(home: string): Promise<Engine> {
         else if(['workflow.start','workflow.resume'].includes(command)&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&domain.get<Workflow>('workflow',input.id).type==='REQUEST')output=requests!.execute('request.start',input);
         else if(command==='task.edit'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&domain.get<Workflow>('workflow',domain.get<Task>('task',input.id).workflowId).type==='PLAN')output=plans!.dispatch('plan.edit',{...input,id:domain.get<Task>('task',input.id).workflowId,taskId:input.id});
         else if(command.startsWith('service.')||command.startsWith('external.'))output=await external!.dispatch(command,input);
+        else if(command.startsWith('report.'))output=reports!.dispatch(command,input);
         else if(command.startsWith('scheduler.'))output=scheduler!.dispatch(command,input);
         else if(command==='delivery.status')output={deliveries:git!.list(),failures:[...gitFailures].map(([submissionId,reason])=>({submissionId,reason}))};
         else if(command==='delivery.retry'&&input&&typeof input==='object'&&'submissionId' in input&&typeof input.submissionId==='string'){gitFailures.delete(input.submissionId);output={requested:true};}
@@ -281,6 +284,7 @@ export async function serve(home: string): Promise<Engine> {
     requests=new WorkRequests(domain,scheduler);
     mcp=new TaskMcp(scheduler,external);
     supervisor=new ProcessSupervisor(store.db);
+    reports=new Reports(domain,supervisor,external.jobs);
     runner=new ClaudeHostRunner(supervisor,project,mcp,{dataHome:home,mcpUrl:'http://127.0.0.1:'+address.port+'/mcp'});
     docker=new DockerWorkerRunner(supervisor,project,mcp,{dataHome:home,mcpUrl:'http://127.0.0.1:'+address.port+'/mcp'});
     runId = store.beginRun(process.pid, address.startedAt);
