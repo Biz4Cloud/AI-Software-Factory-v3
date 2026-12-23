@@ -11,7 +11,7 @@ The initial engine target is 0.3.0. Start from a clean design and repository; th
 - Local-first, single development machine, multiple concurrent workers. Each Factory instance is dedicated to exactly one project; no multi-project registry, scheduling, selection or shared worker pool. Different projects may use separate independent instances.
 - Project- and technology-independent: a prepared project defines its own stack, repository layout, delivery process and phase numbering.
 - Coordinator executes on the host; implementation workers execute in containers. Host-only work is explicitly authorized and limited to its purpose.
-- Use Task MCP for agent interaction with task state. The deterministic engine owns durable task state, dependency scheduling, scope reservations, execution lifecycle, admission, timeouts and interrupted execution handling.
+- Use Task MCP for agent interaction with task state. The deterministic engine owns durable task state, dependency scheduling, logical work reservations, execution lifecycle, admission, timeouts and interrupted execution handling.
 - Agents interpret requirements, plan implementation, write code, verify results and propose technical resolutions. Do not spend model sessions on decisions the engine can determine directly.
 - Claude Code is the initial coding agent. Models are configured on project agent profiles, including planning, coordination, implementation and review profiles. Support for multiple coding-agent providers or a generic orchestration platform is not a requirement.
 - A VS Code extension provides a human operator interface. An operator should not need another LLM to operate or diagnose the Factory.
@@ -22,10 +22,10 @@ A project is one logical workspace containing its configured repositories, refer
 
 | Repository type | Purpose | Access |
 |---|---|---|
-| Project | Application source and deliverables under active development | Read/write within approved task scope |
+| Project | Application source and deliverables under active development | Project-wide read access for agents; implementation agents can write project source, subject to task scope policy and review |
 | Reference | Approved templates, example implementations and reusable components | Read-only |
 
-Project repositories and reference repositories are provided by the owner, with their locations and approved source baselines. A task identifies the affected repository and paths; dependencies can cross repositories. Shared contracts and files require explicit ownership and coordination. Source control operations follow the approved policy of each project repository.
+Project repositories and reference repositories are provided by the owner, with their locations and approved source baselines. A task identifies its intended write paths and shared resources; dependencies can cross repositories. These are coordination and review boundaries, not per-file access-control lists. All agents can read project resources; implementation agents have access to the shared project source without per-task filesystem restrictions. Planning, investigation and verification must not modify implementation. Shared contracts and files require explicit ownership and coordination. Source control follows the approved policy of each repository.
 
 Use reference code and templates as approved inputs; do not modify the source reference, replace it without permission or automatically synchronize new versions. Adapt code integrated into the project only within the assigned scope. No application/reference-template catalog, generator or synchronization platform is required. This does not exclude the small built-in agent-template catalog used for configuring agents.
 
@@ -64,7 +64,7 @@ Once the owner approves a solution and explicitly authorizes its implementation,
 
 Both workflows use the same agent profiles configured in the Factory for the project. The Factory provides built-in agent templates and starter skills. At project setup the owner selects and copies the relevant templates, accepts the default profiles or creates customized profiles from them. The owner can edit profile names, descriptions, role instructions, responsibilities, model, assigned skills, tool preferences, execution context and limits within the engine's supported authority. The selected agent profiles are project configuration, not a mandatory handoff document. Project-specific expectations and skill references may be supplied alongside the handoff. A Work Request can use the configured default profiles without any formal handoff package.
 
-A role defines what the agent does; a skill supplies relevant working knowledge or a procedure. Project-provided skills are explicit, accessible references, assigned only to roles or work that need them. Do not automatically invent roles, load every skill for every session, or use role or skill text to grant tools, credentials or write scope. Built-in templates remain a starting point; project-local edits must not modify the base templates or bypass engine-enforced role boundaries. Agent and skill configuration is separate from execution authority.
+A role defines what the agent does; a skill supplies relevant working knowledge or a procedure. Project-provided skills are explicit, accessible references, assigned only to roles or work that need them. Do not automatically invent roles, load every skill for every session, or use role or skill text to grant tools, credentials or write scope. Built-in templates remain a starting point; project-local edits must not modify the base templates or bypass engine-enforced role boundaries. Agent and skill configuration is separate from execution authority. Project-wide source access does not authorize unrelated edits.
 
 External preparation is not Factory execution: do not fabricate task completion or acceptance records for it. Missing prerequisites block affected work with a clear owner action; independent authorized work may continue.
 
@@ -79,7 +79,7 @@ External preparation is not Factory execution: do not fabricate task completion 
 | Implementation | Create and change application code, modules, configuration and application-owned database schemas/migrations |
 | Integration | Implement adapters and consume prepared services, store accounts and third-party APIs using approved access |
 | Build and verification | Restore dependencies, build/package applications and verify project-owned behavior and contracts |
-| Review and correction | Review Factory-produced output against approved requirements and correct in-scope defects |
+| Review and correction | Review Factory-produced output against approved requirements and task scope; correct defects and unexpected changes |
 | Delivery automation | Implement application Dockerfiles, CI/CD workflows, deployment manifests, packaging and release automation |
 | Deployment | Execute approved deployment work using existing targets and tools, including authorized production releases |
 | Source control | Follow repository policy; commit and push within approved authority |
@@ -124,7 +124,7 @@ DevOps develops application build, test, packaging, delivery and deployment auto
 - Production deployment requires explicit authorization of the release and target. Actions within it may run automatically, without redundant per-command approval.
 - Build/signing providers, registries, targets, accounts and credentials are supplied as prerequisites. Distinguish external queue waits, failures and unavailable services. Do not repeatedly rebuild, poll or provision to hide a blocker.
 - Credentials are stored outside source control using the selected environment credential mechanism, such as Windows Credential Manager. Required service access is described by the project's applicable services documentation or equivalent Factory project configuration, containing endpoint, environment, credential reference and expected configuration key, never secret values. A Work Request may use supplied service configuration directly; it does not require a Services.md file.
-- Resolve only the access required by the authorized consumer. Do not expose secrets to LLM prompts, task records, logs, reports or source control. Development/test must not inadvertently consume production credentials or data. Enforce necessary isolation and least access without adding unrelated security complexity.
+- Resolve only the access required by the authorized consumer. Do not expose secrets to LLM prompts, task records, logs, reports or source control. Development/test must not inadvertently consume production credentials or data. Keep the Factory's own data, credentials, unrelated host resources and read-only reference repositories outside ordinary project-write access. Use ordinary container isolation, not bespoke per-task file sandboxing.
 
 ## 9. Language
 
@@ -141,7 +141,8 @@ Documentation and communication language are independently configurable for the 
 ## 10. Execution and quality principles
 
 - Prefer one meaningful outcome per task and direct implementation when a single role can complete it. Decompose only for genuinely distinct responsibilities, execution contexts or useful parallelism.
-- Plan complete affected paths and real prerequisites. Do not create dependencies merely to serialize work. Launch eligible independent work when capacity permits.
+- Plan intended write paths, shared resources and real prerequisites. Use logical reservations to avoid concurrent conflicting edits; unrestricted project reading is not a reservation. Launch eligible independent work when capacity permits.
+- Verify actual relevant changes against the assigned scope during code review. If an unexpected edit is found, identify and correct it before affected work is accepted; involve the Security Reviewer for security-related changes or violations. Do not introduce a separate security gate for every ordinary task, automatically discard changes or claim exact authorship when concurrent changes cannot be attributed reliably.
 - The engine exposes what is running, what is waiting, why and what action is needed. The coordinator reacts to material events rather than running continuously without work. Unproductive retries, unexplained idle work and silent human waits are not normal operation.
 - Pause, resume, machine restart and interrupted agent sessions are ordinary local development conditions. Preserve durable records and completed work; resume only what remains necessary through a simple, predictable mechanism.
 - Use proportionate checks. Ordinary CRUD/UI/API changes need focused application tests, not enterprise-scale validation. External environment readiness is bounded network connectivity and, when required, an authorized handshake. No library-internal tests.
