@@ -40,7 +40,7 @@ All task commands pass through the engine's application/domain services. CLI and
 | Engine core | Task and plan rules, transactions, execution authorization, decisions, evidence, scheduling and resource reservations |
 | Runtime | Starts/stops agent processes and containers, tracks liveness, deadlines and exit outcomes |
 | Task MCP | Named task actions and role-appropriate task context for agent sessions |
-| Claude Code runner | Constructs configured agent sessions, supplies tools/context and collects outcomes |
+| Claude Code runner | Constructs configured agent sessions using the declared role, model, relevant skills and authorized tools/context; collects outcomes |
 | Workspace and credentials | Maps repository paths, enforces access boundaries, resolves authorized execution inputs |
 | Operator interface | CLI and VS Code UI for task plan execution, Work Request conversation, control, observations, decisions and reports |
 
@@ -111,6 +111,26 @@ The engine's scheduling loop is deterministic:
 5. Make eligible downstream work available; if a task fails, target the defect or report an actionable blocker.
 
 Coordinator sessions deal with semantic decisions: meaningful decomposition, unresolved implementation issues, review interpretation and necessary owner questions. Ordinary scheduling, task-state transitions, capacity calculations, timeouts, lock release and displaying blockers neither require coordinator participation nor wait for its approval. Do not wake a coordinator simply because time has elapsed. Automatic retry is bounded and tied to a reason; failures requiring a decision produce a structured owner request rather than an unproductive loop.
+
+## Agent roles and skills
+
+Both Task Plan Execution and Work Request consume the same project agent/skill configuration at handoff. Built-in definitions give the owner a small default set of roles; only roles useful for the project or current work need to be enabled.
+
+| Role | Primary responsibility |
+|---|---|
+| Planning | Read approved inputs, ask material questions and translate the agreed plan or solution into tasks |
+| Coordinator | Resolve semantic execution issues, choose appropriate enabled roles, coordinate decomposition and communicate findings/decisions |
+| Development | Implement and correct project code; use configured Backend, Frontend, Mobile or AI profiles when relevant |
+| DevOps | Application build/test/delivery automation and authorized deployment against prepared infrastructure |
+| Code review | Independently inspect submitted Factory code for correctness, scope and architecture compliance |
+| Test / QA | Verify relevant approved application behavior and acceptance evidence; no arbitrary additional criteria |
+| Security review | Evaluate material application security risks when the project policy or task requires it |
+
+A host executor is an authorized execution context, not a reason to create a separate subtask for every command. A suitably skilled role can perform read-only Work Request investigation without becoming a new mandatory investigation role. Agent sessions load only relevant role instructions, assigned skills and current task context.
+
+The project handoff declares role identity and responsibilities, allowed execution context, model selection (or defaults), applicable skill references, and any explicit limits. A skill describes reusable knowledge, a procedure, a project pattern or a reference example; it does not grant additional authority. Owner-provided skills and role additions are declared inputs, not automatically discovered executable plugins. Project templates/reference repositories can supply approved examples and skill documents.
+
+For a Work Request the owner can accept the built-in defaults without producing a new agent catalog document. Do not require every development or verification specialty for each task, and do not load unrelated instructions. The engine still enforces actual task scope, tool access, credentials and required verification regardless of role/skill text. Exact configuration fields and role assignment rules belong to the Execution Model.
 
 ## 7. Execution environments and external services
 
