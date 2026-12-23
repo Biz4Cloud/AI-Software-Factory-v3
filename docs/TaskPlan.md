@@ -1,10 +1,16 @@
 # AI Software Factory — v0.3.0 Implementation Task Plan
 
-**Status:** Proposed for owner review. Implements the approved [Manifesto](Manifesto.md), [Architecture](Architecture.md), [Task Model](TaskModel.md), [Execution Model](ExecutionModel.md) and [Operator Experience](OperatorExperience.md). Those documents own the design decisions; this plan does not redefine them.
+**Status:** Proposed autonomous implementation plan for owner review. Implements the approved [Manifesto](Manifesto.md), [Architecture](Architecture.md), [Task Model](TaskModel.md), [Execution Model](ExecutionModel.md) and [Operator Experience](OperatorExperience.md). Those documents own the design decisions; this plan does not redefine them.
 
 ## 1. Development contract
 
-Build the Factory itself with an external coding LLM and owner review, not with the Factory under development. Start from this clean repository; no legacy code migration, compatibility layer or branch-per-task workflow. Use the existing main development branch. Complete, verify and commit each meaningful task, push within owner-authorized repository policy, then stop for review before beginning the next task unless the owner explicitly authorizes a group. Do not start implementation until this plan is approved.
+Build the Factory itself autonomously with an external coding LLM and independent review agents, not with the Factory under development. Start from this clean repository; no legacy code migration, compatibility layer or branch-per-task workflow. Use the existing main development branch. Owner approval of this complete plan and an explicit start authorize all 15 tasks in scope. Do not begin implementation before that authorization. Thereafter select eligible work, implement, run proportionate verification, obtain an independent review, fix concrete findings, commit and push within authorized repository policy, and continue automatically. Task and phase boundaries are delivery/reporting points, not mandatory owner approval pauses.
+
+The coordinating development session owns integration and reviewed Git delivery; independent reviewers must not review their own changes. Parallelize genuinely independent work where available, but serialize conflicting edits and shared Git operations. Do not add an orchestrator implementation, extra planning session or mandatory role per task merely to develop Factory. If independent review is unavailable, disclose it and do not claim task acceptance.
+
+Escalate only a material design/scope/authority decision, a genuine missing prerequisite, or a technical blocker that persists after targeted investigation/correction. Ask a concrete question with evidence, options and recommendation. A blocked item does not stop unrelated work. Preserve accomplished work, report the actual blocker and continue with eligible tasks. Do not modify approved design documents to bypass a problem.
+
+When a target-environment validation is unavailable (for example Windows/Docker/Claude Code credentials, an authorized real project or external CI job), complete all feasible implementation and local verification and retain the exact missing evidence as BLOCKED/NOT RUN. A reviewed implementation with available checks passed may be committed as explicitly incomplete; do not report it as accepted or release-ready. Dependent implementation may proceed provisionally when the prerequisite's actual implementation and required interfaces are present and independently reviewed, and only its environmental verification remains blocked. Keep dependent acceptance pending until required prerequisite evidence is satisfied; a missing implementation or unresolved material design decision cannot be bypassed. Never substitute a simulated provider result for actual verification, or install unapproved infrastructure to satisfy a test.
 
 Keep the design's TypeScript/Node.js, embedded SQLite, Claude Code, Docker workers on Windows 11/Docker Desktop and VS Code Extension choices. Pin supported tool/dependency versions against the actual development environment. Use official tooling and ordinary process/container supervision; no custom native helper, second database, message broker or generic provider platform.
 
@@ -30,15 +36,15 @@ Verification: build/typecheck affected packages, run focused tests for actual pr
 | | T06 | Docker workers, assistance and recovery | T05 |
 | | T07 | Source evidence, independent review and Git delivery | T06 |
 | | T08 | Prepared services and external job continuation | T06 |
-| 3 — CLI workflows | T09 | Task Plan end-to-end | T07, T08 |
-| | T10 | Work Request end-to-end | T07, T08 |
+| 3 — CLI workflows | T09 | Task Plan end-to-end | T07 |
+| | T10 | Work Request end-to-end | T07 |
 | 4 — Operator experience | T11 | Extension shell, overview, plan and task editor | T09 |
 | | T12 | Work Request conversation and decisions | T10, T11 |
 | | T13 | Editable settings and agent profiles | T03, T11 |
 | | T14 | Agents/logs and measured reports | T09, T10, T11 |
-| 5 — Release | T15 | Packaged, installed and verified 0.3.0 | T12, T13, T14 |
+| 5 — Release | T15 | Packaged, installed and verified 0.3.0 | T08, T12, T13, T14 |
 
-Phases group delivery, not extra verification jobs. T02/T03, T07/T08, T09/T10 and T12/T13/T14 have opportunity for independent work after prerequisites; coordinate shared integration files rather than forcing parallelism. Do not treat future tasks as authorized simply because the plan lists them.
+Phases group delivery, not extra verification jobs. T02/T03, T07/T08, T09/T10 and T12/T13/T14 have opportunity for independent work after prerequisites; coordinate shared integration files rather than forcing parallelism. After the owner approves this plan and explicitly starts it, all listed tasks are authorized within their stated scope. Dependencies determine admission, not repeated owner approvals. T08 is mandatory for final release, but ordinary plan/request workflow implementation does not wait on an unrelated external CI or credential validation; use T08 integration where relevant.
 
 ## 4. Phase 1 — Foundation
 
@@ -125,6 +131,8 @@ Phases group delivery, not extra verification jobs. T02/T03, T07/T08, T09/T10 an
 - **Deliverables:** Version 0.3.0 release artifacts, concise installation/configuration/run guidance, engine/extension connection, actual verification summary with known limitations. Installation details remain separate from the design documents.
 - **Acceptance:** Package and install the actual VSIX and engine in the supported ordinary-user environment and verify connection. Use an owner-prepared authorized project to exercise the two approved primary journeys through VS Code: plan execution to reviewed delivery and Work Request investigation/redirection/authorization to delivery. Inspect task editing, agent profile configuration, decision/blocker, actual timing, and representative pause/recovery; reuse prior valid evidence and run one proportionate integrated regression. Report elapsed/agent/wait times and any genuine blocked prerequisites; release is not accepted based solely on simulated agents, screenshots or passing unit tests.
 
-## 9. Delivery and review boundary
+## 9. Autonomous delivery and reporting
 
-At each task boundary provide the actual changed files, relevant acceptance/check results, elapsed time, known limitations, repository commit and push result. Review fixes target concrete findings; do not add speculative features, broad refactors or new design decisions as incidental improvements. The final release is a single-project local Factory capable of both approved workflows, with usable operator controls and reports. Other host platforms, multi-project operation, generic providers, parallel human code editing, infrastructure provisioning and legacy migration remain out of scope.
+At each task boundary record actual changed files, relevant acceptance/check results, elapsed time, independent review result, known limitations, repository commit and push result. Keep a concise current progress record (completed, in progress, blocked, provisional verification), with evidence linked to actual changes; no document revision diary or redundant report files. Review fixes target concrete findings; do not add speculative features, broad refactors or new design decisions as incidental improvements.
+
+Provide concise milestone updates after T03 (foundation), T08 (execution engine), T10 (CLI workflows), T14 (operator experience) and T15 (release). These are informational; do not wait for owner review or a new start command. If an item is blocked, report actual milestone scope and outstanding verification rather than declaring the milestone complete. At the final boundary report implemented/accepted/blocked tasks separately, actual total elapsed time and agent/verification work where measurable, release artifacts and any remaining prerequisites. Only declare v0.3.0 release verified when every required acceptance criterion and real target-environment verification is satisfied. The final release is a single-project local Factory capable of both approved workflows, with usable operator controls and reports. Other host platforms, multi-project operation, generic providers, parallel human code editing, infrastructure provisioning and legacy migration remain out of scope.
