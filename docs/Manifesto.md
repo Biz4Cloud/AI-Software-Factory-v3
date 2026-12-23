@@ -33,7 +33,7 @@ Use reference code and templates as approved inputs; do not modify the source re
 
 Preparation is the responsibility of the project owner/architect, optionally using LLM assistance outside the Factory. The engine is independent of that session or tool and consumes only approved preparation outputs.
 
-Inputs, as applicable to the authorized work:
+**Task Plan Execution** requires an approved task plan and the project documentation needed to implement it. The owner supplies the following inputs where applicable to that plan:
 
 | Input | Meaning |
 |---|---|
@@ -41,23 +41,25 @@ Inputs, as applicable to the authorized work:
 | Architecture | Selected technologies, module boundaries, integration and data contracts |
 | Development standards | Code conventions, repository layout, shared files, build/test rules |
 | Services | Prepared services, deployment destinations and credential references |
-| Task plan or maintenance request | Planned outcomes and acceptance intent, or the observed problem and intended investigation |
+| Task plan | Planned outcomes, scopes, dependencies and acceptance intent |
 | Repositories and environment | Prepared source baselines, reference locations and ready development tools |
 | PoC conclusions | Approved decisions, reusable code, model artifacts, fixtures and evidence where needed |
 | Language settings | Documentation and communication languages |
 
-These are logical source roles, not mandatory filenames. Existing documents may satisfy multiple roles. One authoritative source per decision; concise, modular documents with relevant references, not duplicated instructions or revision diaries.
+These are logical source roles, not mandatory filenames. Existing documents may satisfy multiple roles. Use one authoritative source per decision, concise modular documents and relevant references, not duplicated instructions or revision diaries. These documentation requirements apply to Task Plan Execution; they are not a prerequisite checklist for every Work Order.
 
 Factory works on prepared new or existing projects through two distinct operator workflows, using the same task execution engine:
 
 | Workflow | Purpose | Authority |
 |---|---|---|
 | Task Plan Execution | New project development and planned enhancements | Owner-approved plan and execution scope; autonomous implementation and acceptance within that scope |
-| Maintenance | Investigation of existing application behavior, defects, performance and scoped corrections | Conversational investigation, findings and solution proposals first; the owner chooses the direction and authorizes implementation |
+| Work Order | A bounded request concerning an existing application, such as investigation, review of behavior or correction | Natural-language request; investigation and owner-directed solution when needed, explicit implementation authority before writes |
 
-Maintenance starts from the current project context and the owner's natural-language problem description. Read-only investigation of existing software, including non-destructive diagnostics within approved access, is in scope. Findings distinguish observed evidence, hypotheses and solution options. The owner can redirect further investigation before any source change. A known, explicitly authorized correction may proceed directly to implementation; a problem description or request to investigate is not implementation authorization. An investigation may end with findings alone.
+A Work Order requires only an accessible project repository, the owner's natural-language request and any access or inputs essential to that request. There is no mandatory task plan, requirements document, architecture document, development standards document or formal handoff package. If documentation exists, read relevant sections as context; otherwise inspect the current code and applicable project configuration. Ask only for material missing decisions or access. Do not create missing project documents simply to run a Work Order.
 
-Once the owner approves a solution, translate only the affected work into the simplest executable task or tasks. Do not require a full project plan, a separate maintenance scheduler or an artificial implementation task for a discussion. Both workflows share project standards, execution, review, acceptance, records and reporting.
+Read-only work starts from the current project context and the owner's natural-language request. Read-only investigation of existing software, including non-destructive diagnostics within approved access, is in scope. Findings distinguish observed evidence, hypotheses and solution options. The owner can redirect further investigation before any source change. A known, explicitly authorized correction may proceed directly to implementation; a problem description or request to investigate is not implementation authorization. An investigation may end with findings alone.
+
+Once the owner approves a solution, translate only the affected work into the simplest executable task or tasks. Do not require a full project plan, a separate Work Order scheduler or an artificial implementation task for a discussion. The request and relevant agreed decisions provide the work scope and acceptance intent; no separate planning document is required. Both workflows share applicable existing project standards, execution, review, acceptance, records and reporting.
 
 External preparation is not Factory execution: do not fabricate task completion or acceptance records for it. Missing prerequisites block affected work with a clear owner action; independent authorized work may continue.
 
@@ -65,8 +67,8 @@ External preparation is not Factory execution: do not fabricate task completion 
 
 | Responsibility | Scope |
 |---|---|
-| Planning | Translate approved plans and maintenance solutions into executable tasks with valid scopes, dependencies and acceptance evidence |
-| Maintenance investigation | Examine existing application problems, present evidence and alternatives, and continue the directed discussion without unapproved source changes |
+| Planning | Translate approved task plans and authorized Work Order solutions into executable tasks with valid scopes, dependencies and acceptance evidence |
+| Work Order investigation | Examine existing application problems, present evidence and alternatives, and continue the directed discussion without unapproved source changes |
 | Coordination | Assign roles/models, select DIRECT execution or justified subtasks, schedule parallel work, track progress |
 | Implementation | Create and change application code, modules, configuration and application-owned database schemas/migrations |
 | Integration | Implement adapters and consume prepared services, store accounts and third-party APIs using approved access |
@@ -104,7 +106,7 @@ The human is the project owner/operator, not a parallel developer. The Factory i
 - The owner provides prepared inputs, defines requirements, approves relevant scope and makes material decisions. The owner can inspect code, use the application, report defects, provide feedback, request changes and pause or resume work.
 - The owner and external LLMs do not edit project source or disrupt active environments while Factory is developing. If external development is necessary, stop Factory and treat the changed source as a separate preparation input requiring an explicitly approved baseline before work resumes. Automatic reconciliation is out of scope.
 - The Factory handles ordinary in-scope implementation choices and defect correction. Owner decisions are required for changes to product behavior, architecture, material dependencies, acceptance criteria, scope, permissions, external expenditure, risky/destructive operations and production release.
-- Planning, maintenance investigation and implementation are distinct. Approve the intended implementation and authority before execution. A scope change requires approval of the affected work; do not require repeated authorization of unchanged work.
+- Planning, Work Order investigation and implementation are distinct. Approve the intended implementation and authority before execution. A scope change requires approval of the affected work; do not require repeated authorization of unchanged work.
 - Normal task and subtask decisions and acceptances are automatic when their approved criteria and required checks are met. Human acceptance is required only where the project policy or the approved task calls for it.
 - Ask once with a concrete question, options and recommendation. Pending decisions and blockers must be visible; a comment cannot substitute for a required decision or authorization.
 
@@ -123,7 +125,7 @@ DevOps develops application build, test, packaging, delivery and deployment auto
 | Setting | Default | Scope |
 |---|---|---|
 | Documentation language | English | Project documentation, task/subtask definitions, acceptance criteria, technical reports and commit messages |
-| Communication language | English | Owner-facing planning and maintenance conversation, progress, decisions, blockers, task comments and acceptance summaries |
+| Communication language | English | Owner-facing planning and Work Order conversation, progress, decisions, blockers, task comments and acceptance summaries |
 | Code language | English | Source identifiers and code comments; preserve required external names |
 | Engine internal language | English | State/error codes, MCP tool names, configuration keys and agent system instructions |
 | UI language | VS Code locale | Operator interface; independent of project documentation and communication language |
@@ -147,6 +149,6 @@ Measure verified software delivery and reasonable elapsed time, productive agent
 
 Task counts, model sessions, test counts, review counts and document length are not success metrics.
 
-Validate a prepared project progressing through real planned implementation and a representative maintenance investigation-to-correction workflow with a usable VS Code operator interface. DelishPlate is a candidate: repository/environment preparation and AI PoC work are independent, and Factory consumes approved outputs. Never encode its specific technologies or phase numbers into the engine.
+Validate a prepared project progressing through real planned implementation and a representative Work Order investigation-to-correction workflow with a usable VS Code operator interface. DelishPlate is a candidate: repository/environment preparation and AI PoC work are independent, and Factory consumes approved outputs. Never encode its specific technologies or phase numbers into the engine.
 
 Architecture and implementation decisions follow the approved manifesto. Every proposed feature must serve the product purpose and justify its complexity.
