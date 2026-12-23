@@ -16,3 +16,18 @@ The project begins with a clean implementation and has no legacy migration or ba
 - [Task Plan](docs/TaskPlan.md) — approved autonomous v0.3.0 development deliverables and acceptance checks.
 
 The task model, execution model, operator experience and implementation plan follow the approved architecture. The existing Factory repository is a technical reference, not an inherited implementation.
+
+## Development
+
+Use Node.js 24.x (tested with 24.24.0), npm and a prepared local environment.
+
+```sh
+npm ci
+npm run build
+npm test
+node dist/cli/main.js runtime start --data-home /path/to/factory-data
+node dist/cli/main.js runtime status --data-home /path/to/factory-data
+node dist/cli/main.js runtime stop --data-home /path/to/factory-data
+```
+
+The data home must be outside project repositories. Full worker/provider integration and release instructions follow subsequent tasks.
