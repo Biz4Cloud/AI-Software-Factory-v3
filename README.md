@@ -13,5 +13,6 @@ The project begins with a clean implementation and has no legacy migration or ba
 - [Task Model](docs/TaskModel.md) — approved work, agent collaboration, lifecycle, dependency and acceptance rules.
 - [Execution Model](docs/ExecutionModel.md) — approved runtime, session, collaborative execution, workspace and recovery rules.
 - [Operator Experience](docs/OperatorExperience.md) — approved VS Code screens, wireframes, CLI and reports.
+- [Task Plan](docs/TaskPlan.md) — proposed ordered v0.3.0 development deliverables and acceptance checks.
 
 The task model, execution model, operator experience and implementation plan follow the approved architecture. The existing Factory repository is a technical reference, not an inherited implementation.
