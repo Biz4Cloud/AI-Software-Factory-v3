@@ -1,6 +1,6 @@
 # AI Software Factory — Task Model
 
-**Status:** Proposed task model for v0.3; open for final owner review. The approved [Manifesto](Manifesto.md) and [Architecture](Architecture.md) govern this document.
+**Status:** Approved task model baseline for v0.3. Changes to approved task model decisions require an explicit owner decision. The approved [Manifesto](Manifesto.md) and [Architecture](Architecture.md) govern this document.
 
 ## 1. Work and identity
 
