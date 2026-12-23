@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Domain, type Attempt, type Task, type Workflow, type AttemptKind } from '../domain/index.js';
+import { Domain, type Attempt, type Task, type Workflow, type AttemptKind, type Submission, type Check, type Review } from '../domain/index.js';
 import { type ProjectConfigStore } from '../project/config.js';
 import { Reservations, conflicting, normalizePath, type Reservation, type WritePath } from './reservations.js';
 
@@ -63,6 +63,7 @@ export class Scheduler {
   const kind=str(p.kind,'kind') as AttemptKind;
   if(!roleFor(kind,profile.role))throw Error('Profile role cannot execute '+kind);
   const task=p.taskId?this.domain.get<Task>('task',str(p.taskId,'taskId')):undefined;
+  if(kind==='verification'&&task&&(task.scope.writes.length||task.requiredDelivery)&&(!task.submissionId||!this.domain.get<Submission>('submission',task.submissionId).candidateDigest))throw Error('Capture source candidate before verification');
   const d:Intent={writes:kind==='implementation'?task?.scope.writes??[]:[],resources:kind==='implementation'?task?.scope.resources??[]:[]};
   const intent=this.validateIntent(task,p.intent,d);
   if((!['implementation','assistance'].includes(kind)||!['development','devops'].includes(profile.role))&&intent.writes.length)throw Error('Non-writing role cannot declare source changes');
@@ -128,7 +129,11 @@ export class Scheduler {
    const staged=this.reports(a.id).filter(r=>['submit','review','check'].includes(r.action));
    for(const r of staged){
     try{
-     if(r.action==='submit'){if(this.blockingIssues(this.domain.get<Task>('task',a.taskId)).length)throw Error('Resolve applicable semantic blockers before submission');this.domain.execute('task.submit',{...r.content,id:a.taskId});}
+     if(r.action==='submit'){
+       if(this.blockingIssues(this.domain.get<Task>('task',a.taskId)).length)throw Error('Resolve applicable semantic blockers before submission');
+       const sub=this.domain.execute('task.submit',{...r.content,id:a.taskId}) as Submission;
+       if(Array.isArray(r.content.checks))for(const item of r.content.checks){const check=object(item);this.domain.execute('task.check',{...check,id:a.taskId,submissionId:sub.id});if(check.result==='FAIL')break;}
+     }
      if(r.action==='review')this.domain.execute('task.review',{...r.content,id:a.taskId,attemptId:a.id});
      if(r.action==='check')this.domain.execute('task.check',{...r.content,id:a.taskId});
     }catch(e){this.report(a,'result.blocked',{reportId:r.id,message:String(e)});}
@@ -185,6 +190,23 @@ export class Scheduler {
  schedule():Attempt[]{
   for(const w of this.domain.list<Workflow>('workflow').filter(x=>x.status==='ACTIVE')){
    this.resumeHelpers(w);
+   // A decomposed parent is assembled deterministically; no duplicate coding session.
+   for(const t of this.domain.list<Task>('task',{workflowId:w.id}).filter(t=>t.executionMode==='DECOMPOSED'&&t.status==='IN_PROGRESS')){
+    const kids=this.domain.list<Task>('task',{workflowId:w.id}).filter(c=>c.parentId===t.id&&c.approved);
+    if(kids.length&&kids.every(c=>c.status==='COMPLETED')&&!this.blockingIssues(t).length){try{this.domain.execute('task.submit',{id:t.id,outcome:'Assembled accepted subtasks',evidence:kids.map(c=>({id:c.id,submissionId:c.submissionId}))});}catch{/* task stays pending with existing reason */}}
+   }
+   for(const t of this.domain.list<Task>('task',{workflowId:w.id}).filter(t=>t.status==='IN_REVIEW'&&t.submissionId)){
+    const sub=this.domain.get<Submission>('submission',t.submissionId!);
+    if((t.scope.writes.length||t.requiredDelivery)&&!sub.candidateDigest)continue;
+    const checks=this.domain.list<Check>('check',{taskId:t.id}).filter(c=>c.submissionId===sub.id);
+    const review=this.domain.list<Review>('review',{taskId:t.id}).filter(r=>r.submissionId===sub.id).at(-1);
+    if(t.acceptanceCriteria.every(c=>checks.filter(x=>x.criterionId===c.id).at(-1)?.result==='PASS')&&(!t.requiresReview||review?.result==='PASS'))continue;
+    if(this.domain.list<Attempt>('attempt',{taskId:t.id}).some(a=>a.kind==='verification'&&a.submissionId===sub.id))continue;
+    const implemented=new Set(this.domain.list<Attempt>('attempt',{workflowId:t.workflowId}).filter(a=>a.taskId&&(a.taskId===t.id||this.domain.get<Task>('task',a.taskId).parentId===t.id)&&['implementation','assistance'].includes(a.kind)).map(a=>a.profileId));
+    const profiles=this.project.listProfiles().filter(p=>p.enabled&&!implemented.has(p.id));
+    const chosen=profiles.find(p=>p.role===(t.requiresReview?'code-review':'test-qa'))??(!t.requiresReview?profiles.find(p=>p.role==='code-review'):undefined);
+    if(chosen&&!this.blockingIssues(t).length)try{this.queue({workflowId:w.id,taskId:t.id,profileId:chosen.id,kind:'verification'});}catch{/* status remains actionable */}
+   }
    for(const t of this.domain.list<Task>('task',{workflowId:w.id})){
     if(this.domain.eligibility(t.id).state!=='READY')continue;
     const attempts=this.domain.list<Attempt>('attempt',{taskId:t.id});

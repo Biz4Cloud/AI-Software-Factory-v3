@@ -33,10 +33,10 @@ interface Decision extends RecordBase {
   recommendation?: string; evidence?: unknown; status: 'PENDING' | 'ANSWERED'; answer?: string; answeredAt?: string;
 }
 type Result = 'PASS' | 'FAIL' | 'BLOCKED' | 'NOT_RUN';
-interface Submission extends RecordBase { workflowId: string; taskId: string; outcome: string; baseline?: unknown; changes?: unknown; evidence?: unknown; limitations?: unknown; contributorSubmissions?: string[] }
-interface Check extends RecordBase { taskId: string; submissionId: string; criterionId: string; result: Result; evidence?: unknown }
-interface Review extends RecordBase { taskId: string; submissionId: string; attemptId: string; result: Result; findings?: unknown }
-interface Delivery extends RecordBase { taskId: string; submissionId: string; result: Result; details?: unknown }
+export interface Submission extends RecordBase { workflowId: string; taskId: string; outcome: string; baseline?: unknown; changes?: unknown; evidence?: unknown; limitations?: unknown; contributorSubmissions?: string[]; candidateDigest?: string }
+export interface Check extends RecordBase { taskId: string; submissionId: string; criterionId: string; result: Result; evidence?: unknown }
+export interface Review extends RecordBase { taskId: string; submissionId: string; attemptId: string; result: Result; findings?: unknown; candidateDigest?: string; commitMessage?: string }
+export interface Delivery extends RecordBase { taskId: string; submissionId: string; result: Result; details?: unknown }
 export interface Eligibility { id: string; state: 'READY' | 'WAITING' | 'RUNNING' | 'BLOCKED' | 'TERMINAL'; reasons: { code: string; detail?: string }[] }
 class DomainError extends Error { constructor(readonly code: string, message: string) { super(message); this.name = 'DomainError'; } }
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
@@ -396,6 +396,12 @@ export class Domain {
         const s: Submission={...base(p.submissionId),workflowId:t.workflowId,taskId:t.id,outcome:text(p.outcome,'outcome'),baseline:p.baseline,changes:p.changes,evidence:p.evidence,limitations:p.limitations,contributorSubmissions:kids.map(k=>k.submissionId!).filter(Boolean)};
         this.put('submission',s,true);t.status='IN_REVIEW';t.submissionId=s.id;delete t.ownerAcceptedSubmissionId;this.put('task',t);this.event(w.id,'task.submitted',{taskId:t.id,submissionId:s.id});return s;
       }
+      case 'task.candidate': {
+        const t=task(),s=this.current(t);if(p.submissionId!==s.id)fail('STALE_EVIDENCE','Expected current submission');
+        const digest=text(p.candidateDigest,'candidateDigest');
+        if(s.candidateDigest&&s.candidateDigest!==digest)fail('STALE_EVIDENCE','Candidate changed; reopen affected work');
+        s.candidateDigest=digest;s.baseline=p.baseline;s.changes=p.changes;return this.put('submission',s);
+      }
       case 'task.check': {
         const t=task(),s=this.current(t);
         if(p.submissionId!==s.id) fail('STALE_EVIDENCE','Expected current submission');
@@ -410,10 +416,13 @@ export class Domain {
         const t=task(),s=this.current(t);
         if(p.submissionId!==s.id) fail('STALE_EVIDENCE','Expected current submission');
         const a=this.get<Attempt>('attempt',text(p.attemptId,'attemptId'));
+        if((t.scope.writes.length||t.requiredDelivery)&&!s.candidateDigest)fail('STALE_EVIDENCE','Capture source candidate before review');
+        if(s.candidateDigest&&p.candidateDigest!==s.candidateDigest)fail('STALE_EVIDENCE','Review must identify the exact captured candidate');
+        if(s.candidateDigest&&p.result==='PASS')text(p.commitMessage,'Reviewed commit message');
         if(a.taskId!==t.id||a.kind!=='verification'||a.status!=='SUCCEEDED'||a.submissionId!==s.id)fail('INVALID_REVIEW','Independent successful verification attempt required');
         const related=this.related(t);
         if(this.attempts(t.workflowId).some(x=>x.taskId&&related.has(x.taskId)&&['implementation','assistance'].includes(x.kind)&&x.profileId===a.profileId&&x.startedAt))fail('NOT_INDEPENDENT','Reviewer profile participated in implementation');
-        const r:Review={...base(),taskId:t.id,submissionId:s.id,attemptId:a.id,result:result(p.result),findings:p.findings};
+        const r:Review={...base(),taskId:t.id,submissionId:s.id,attemptId:a.id,result:result(p.result),findings:p.findings,candidateDigest:optional(p.candidateDigest,'candidateDigest'),commitMessage:optional(p.commitMessage,'commitMessage')};
         this.put('review',r,true);if(r.result==='FAIL')this.reopenTask(t,'Independent review found corrections');return r;
       }
       case 'task.delivery': {

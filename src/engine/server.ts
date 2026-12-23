@@ -2,12 +2,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Store } from './store.js';
 import { clearEndpoint, portFor, publishEndpoint, type Endpoint } from './home.js';
-import { Domain, type Workflow, type Attempt, type Task } from '../domain/index.js';
+import { Domain, type Workflow, type Attempt, type Task, type Submission, type Check, type Review, type Delivery } from '../domain/index.js';
 import { ProjectConfigStore } from '../project/config.js';
 import { Scheduler } from './scheduler.js';
 import { TaskMcp } from '../mcp/task.js';
 import { ProcessSupervisor, type ProcessResult } from '../runtime/process.js';
 import { ClaudeHostRunner } from '../agents/session.js';
+import { GitDelivery } from '../delivery/git.js';
 import { DockerWorkerRunner, assistanceYields } from '../runtime/docker.js';
 import { VERSION, type RuntimeStatus } from '../contracts/runtime.js';
 
@@ -59,14 +60,50 @@ export async function serve(home: string): Promise<Engine> {
   let supervisor: ProcessSupervisor | undefined;
   let runner: ClaudeHostRunner | undefined;
   let docker: DockerWorkerRunner | undefined;
+  let git: GitDelivery | undefined;
+  const gitWork=new Map<string,Promise<unknown>>();
+  const gitFailures=new Map<string,string>();
   let dockerCapability: Awaited<ReturnType<DockerWorkerRunner['probe']>> | undefined;
   let capability: Awaited<ReturnType<ClaudeHostRunner['probe']>> | undefined;
   const launches=new Set<Promise<unknown>>(), completions=new Set<Promise<unknown>>();
   const yielding=new Set<string>();
   let scheduled=false;
   const settle=(r:ProcessResult)=>{
-    if(r.settled&&domain!.get<Attempt>('attempt',r.attemptId).status==='RUNNING')scheduler!.settle(r.attemptId,r.outcome,r.reason);
+    if(r.settled&&domain!.get<Attempt>('attempt',r.attemptId).status==='RUNNING'){scheduler!.settle(r.attemptId,r.outcome,r.reason);for(const [id,reason] of gitFailures)if(reason.includes('conflicting write reservation')&&reason.includes(r.attemptId))gitFailures.delete(id);}
     mcp!.revoke(r.attemptId);
+  };
+  const processCandidate=async(t:Task,sub:Submission)=>{
+    if(!git||status!=='RUNNING')return;
+    const candidate=await git.capture(t.id,sub.id);
+    if(candidate.status==='READY'&&candidate.digest){
+      domain!.execute('task.candidate',{id:t.id,submissionId:sub.id,candidateDigest:candidate.digest,baseline:candidate.repos.map(r=>({repoId:r.repoId,baseline:r.baseline})),changes:{repositories:candidate.repos,observations:git.observations(t.id)}});
+      gitFailures.delete(sub.id);
+    }else gitFailures.set(sub.id,candidate.reason??'Candidate capture blocked');
+  };
+  const deliverCandidate=async(t:Task,sub:Submission,review:Review)=>{
+    const result=await git!.deliver(t.id,sub.id,{candidateDigest:review.candidateDigest!,commitMessage:review.commitMessage!});
+    domain!.execute('task.delivery',{id:t.id,submissionId:sub.id,result:result.status==='PASS'?'PASS':'BLOCKED',details:result});
+    if(result.status!=='PASS')gitFailures.set(sub.id,result.reason??'Git delivery blocked');else gitFailures.delete(sub.id);
+  };
+  const advance=()=>{
+    if(!git||status!=='RUNNING')return;
+    for(const t of domain!.list<Task>('task').filter(t=>t.status==='IN_REVIEW'&&t.submissionId&&domain!.get<Workflow>('workflow',t.workflowId).status==='ACTIVE')){
+      const sub=domain!.get<Submission>('submission',t.submissionId!);
+      if(gitWork.has(sub.id)||gitFailures.has(sub.id)||scheduler!.blockingIssues(t).length)continue;
+      if(domain!.list<Attempt>('attempt',{taskId:t.id}).some(a=>['QUEUED','RUNNING'].includes(a.status)))continue;
+      let action:Promise<unknown>|undefined;
+      if((t.scope.writes.length||t.requiredDelivery)&&!sub.candidateDigest)action=processCandidate(t,sub);
+      else{
+        const checks=domain!.list<Check>('check',{taskId:t.id}).filter(c=>c.submissionId===sub.id);
+        const review=domain!.list<Review>('review',{taskId:t.id}).filter(r=>r.submissionId===sub.id).at(-1);
+        if(!t.acceptanceCriteria.every(c=>checks.filter(x=>x.criterionId===c.id).at(-1)?.result==='PASS')||t.requiresReview&&review?.result!=='PASS'||t.humanAcceptance&&t.ownerAcceptedSubmissionId!==sub.id)continue;
+        const delivered=domain!.list<Delivery>('delivery',{taskId:t.id}).filter(r=>r.submissionId===sub.id).at(-1)?.result==='PASS';
+        if(t.requiredDelivery&&!delivered){if(review?.candidateDigest&&review.commitMessage)action=deliverCandidate(t,sub,review);}
+        else if(t.scope.writes.length&&!t.requiredDelivery)action=git.verifyCandidate(t.id,sub.id).then(()=>{domain!.execute('task.accept',{id:t.id});});
+        else try{domain!.execute('task.accept',{id:t.id});kick();}catch{/* domain exposes unresolved decisions/dependencies */}
+      }
+      if(action){const work=action.catch(e=>{gitFailures.set(sub.id,String(e));}).finally(()=>{gitWork.delete(sub.id);kick();});gitWork.set(sub.id,work);}
+    }
   };
   const kick=()=>{
     if(status!=='RUNNING'||scheduled||!runner)return;
@@ -75,8 +112,9 @@ export async function serve(home: string): Promise<Engine> {
       try{for(const a of scheduler!.schedule()){
         const details=a.details&&typeof a.details==='object'?a.details as Record<string,unknown>:{};
         const selected=project!.getProfile(a.profileId).executionContext==='container'?docker!:runner!;
-        const p=selected.launch(a,{resume:typeof details.resumeAttemptId==='string'?details.resumeAttemptId:undefined,context:details.context}).then(process=>{
-          const done=process.completion.then(r=>{settle(r);kick();}).catch(e=>console.error('Session settlement: '+String(e)));
+        const observe=a.taskId&&['implementation','assistance'].includes(a.kind);
+        const p=(async()=>{if(observe)await git!.beforeAttempt(a);if(status!=='RUNNING')throw Error('Runtime stop');return selected.launch(a,{resume:typeof details.resumeAttemptId==='string'?details.resumeAttemptId:undefined,context:details.context});})().then(process=>{
+          const done=process.completion.then(async r=>{if(observe&&r.settled)try{await git!.afterAttempt(a);}catch(e){r={...r,outcome:'FAILED',reason:'Source observation failed: '+String(e)};}settle(r);kick();}).catch(e=>console.error('Session settlement: '+String(e)));
           completions.add(done);void done.finally(()=>completions.delete(done));
         }).catch(e=>{
           const r=supervisor!.get(a.id);
@@ -86,6 +124,7 @@ export async function serve(home: string): Promise<Engine> {
         });
         launches.add(p);void p.finally(()=>launches.delete(p));
       }
+      advance();
       const requestedYields=new Map(assistanceYields(scheduler!).map(id=>[id,'Yielded for specialist']));
       for(const a of domain!.list<Attempt>('attempt').filter(a=>a.status==='RUNNING'&&a.taskId&&['implementation','assistance'].includes(a.kind))){
         if(domain!.eligibility(a.taskId!).reasons.some(r=>r.code==='OWNER_DECISION')&&scheduler!.reports(a.id).some(r=>r.action==='report_continuation'))requestedYields.set(a.id,'Owner decision wait');
@@ -122,21 +161,24 @@ export async function serve(home: string): Promise<Engine> {
       void commandInput(req).then(async ({ command, input }) => {
         if (status !== 'RUNNING' || !domain) throw new Error('Engine is not running');
         let output: unknown;
+        if(gitWork.size&&['task.edit','task.reopen','task.cancel','workflow.cancel'].includes(command))throw Error('Wait for current source evidence/delivery operation to settle');
         if(command==='project.configure'){
+          if(gitWork.size&&input&&typeof input==='object'&&('repositories' in input||'services' in input||'policy' in input||'execution' in input&&input.execution&&typeof input.execution==='object'&&'workerImage' in input.execution))throw Error('Wait for current Git operation before material configuration changes');
           store!.db.exec('BEGIN IMMEDIATE');
           try{output=project!.dispatch(command,input);store!.db.exec('COMMIT');}
           catch(e){store!.db.exec('ROLLBACK');throw e;}
           if(dockerCapability?.image!==project!.get().execution.workerImage){dockerCapability=undefined;void docker!.probe().then(c=>{dockerCapability=c;kick();}).catch(e=>console.error('Docker worker check: '+String(e)));}
         }else if(command.startsWith('project.'))output=project!.dispatch(command,input);
         else if(command.startsWith('scheduler.'))output=scheduler!.dispatch(command,input);
+        else if(command==='delivery.status')output={deliveries:git!.list(),failures:[...gitFailures].map(([submissionId,reason])=>({submissionId,reason}))};
+        else if(command==='delivery.retry'&&input&&typeof input==='object'&&'submissionId' in input&&typeof input.submissionId==='string'){gitFailures.delete(input.submissionId);output={requested:true};}
         else if(command==='session.probe'){capability=await runner!.probe();output=capability;}
         else if(command==='session.workerProbe'){dockerCapability=await docker!.probe();output=dockerCapability;}
         else if(command==='session.list')output=supervisor!.list();
         else if(command==='session.containers')output=docker!.list();
         else if(command==='session.logs'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string')output=supervisor!.logs(input.id);
         else if(command==='session.stop'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string')output=await (docker!.owns(input.id)?docker!.stop(input.id,'Operator interruption'):supervisor!.stop(input.id,'Operator interruption'));
-        else if(['attempt.create','attempt.start','attempt.finish','task.start','task.submit','task.review','task.check','task.delivery'].includes(command))throw new Error('Operation is engine-supervised; use workflow and scheduler commands');
-        else if(command==='task.accept'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&scheduler!.blockingIssues(domain.get<Task>('task',input.id)).length)throw new Error('Resolve applicable semantic blockers first');
+        else if(['attempt.create','attempt.start','attempt.finish','task.start','task.submit','task.candidate','task.review','task.check','task.delivery','task.accept'].includes(command))throw new Error('Operation is engine-supervised; use workflow and scheduler commands');
         else if(command==='task.create'&&project!.get().policy.requireOwnerAcceptance&&input&&typeof input==='object'&&!('parentId' in input))output=domain.execute(command,{...input,humanAcceptance:true});
         else if(command==='task.edit'&&project!.get().policy.requireOwnerAcceptance&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&!domain.get<Task>('task',input.id).parentId&&'patch' in input&&input.patch&&typeof input.patch==='object')output=domain.execute(command,{...input,patch:{...input.patch,humanAcceptance:true}});
         else output=domain.execute(command, input);
@@ -165,6 +207,7 @@ export async function serve(home: string): Promise<Engine> {
       await docker?.stopAll('Runtime stop');
       await supervisor?.stopAll('Runtime stop');
       await Promise.allSettled([...completions]);
+      await Promise.allSettled([...gitWork.values()]);
       if (runId !== undefined) store?.finishRun(runId);
     }
     finally {
@@ -211,6 +254,7 @@ export async function serve(home: string): Promise<Engine> {
       if(!capability?.available)return {code:'CLAUDE_NOT_AVAILABLE',detail:capability?.reason??'Checking configured Claude Code installation'};
       return undefined;
     });
+    git=new GitDelivery(domain,project,scheduler.reservations,home);
     mcp=new TaskMcp(scheduler);
     supervisor=new ProcessSupervisor(store.db);
     runner=new ClaudeHostRunner(supervisor,project,mcp,{dataHome:home,mcpUrl:'http://127.0.0.1:'+address.port+'/mcp'});
@@ -228,7 +272,9 @@ export async function serve(home: string): Promise<Engine> {
     // Supervisor records are persisted before spawn. An admission without a record
     // was interrupted before launch; an existing unknown record retains its reservation.
     for(const a of domain!.list<Attempt>('attempt').filter(x=>x.status==='RUNNING'&&!supervisor!.get(x.id)&&!docker!.owns(x.id)))settle({attemptId:a.id,settled:true,outcome:'FAILED',reason:'Engine interrupted before supervised process launch',code:null,signal:null});
+    git!.reconcileReservations();
     for(const r of scheduler!.reservations.list()){
+      if(r.attemptId.startsWith('candidate:')||r.attemptId.startsWith('delivery:'))continue;
       const a=domain!.get<Attempt>('attempt',r.attemptId);
       if(a.status!=='RUNNING'&&((!docker!.owns(a.id)&&(!supervisor!.get(a.id)||supervisor!.get(a.id)?.state==='EXITED'))||docker!.get(a.id)?.state==='EXITED'))scheduler!.reservations.release(a.id);
     }

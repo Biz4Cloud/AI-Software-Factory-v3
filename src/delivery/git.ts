@@ -1,0 +1,282 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {createHash} from 'node:crypto';
+import {mkdir,mkdtemp,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import type {Domain,Attempt,Task} from '../domain/index.js';
+import type {ProjectConfigStore,RepositoryConfig} from '../project/config.js';
+import {Reservations,normalizePath} from '../engine/reservations.js';
+
+const exec=promisify(execFile);
+const now=()=>new Date().toISOString();
+const literal='--literal-pathspecs';
+const digest=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+type StatusEntry={path:string;status:string};
+type Entry={path:string;before:string|null;after:string|null};
+interface RepoObservation{repoId:string;head:string;branch:string;status:StatusEntry[];}
+export interface AttemptObservation{attemptId:string;taskId:string;parentId:string;before?:RepoObservation[];after?:RepoObservation[];outsideChanges?:{repoId:string;path:string}[];at:string;}
+interface Baseline{taskId:string;repos:{repoId:string;baseline:string;head:string}[];}
+export interface CandidateRepo{repoId:string;baseline:string;head:string;branch:string;entries:Entry[];}
+export interface Candidate{submissionId:string;taskId:string;status:'READY'|'BLOCKED';digest?:string;repos:CandidateRepo[];dependencySubmissions:{id:string;submissionId?:string}[];reason?:string;at:string;}
+export interface RepoDelivery{repoId:string;status:'PENDING'|'COMMITTED'|'PUSHED'|'BLOCKED'|'NO_CHANGES';headBefore?:string;tree?:string;commit?:string;remote?:string;branch?:string;reason?:string;stage?:'REF'|'INDEX'|'PUSH';}
+export interface DeliveryResult{submissionId:string;taskId:string;candidateDigest:string;commitMessage:string;status:'PENDING'|'RUNNING'|'PASS'|'BLOCKED';repositories:RepoDelivery[];reason?:string;operation?:{repoId:string;stage:string;startedAt:string};at:string;}
+const split0=(s:string)=>s.split('\0').filter(Boolean);
+const envBase=()=>{const env={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0'} as NodeJS.ProcessEnv;for(const k of ['GIT_INDEX_FILE','GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES'])delete env[k];return env;};
+function inScope(path:string,roots:string[]):boolean{const normalized=normalizePath(path);return roots.some(root=>{const r=normalizePath(root);return !r||normalized===r||normalized.startsWith(r+'/');});}
+
+/** Git operations are asynchronous, and only explicit relevant paths enter alternate indexes. */
+export class GitDelivery {
+ private parentLocks=new Map<string,Promise<unknown>>();
+ private repoLocks=new Map<string,Promise<unknown>>();
+ private active=new Set<string>();
+ constructor(readonly domain:Domain,readonly project:ProjectConfigStore,readonly reservations:Reservations,readonly dataHome:string){
+  domain.db.exec(`CREATE TABLE IF NOT EXISTS git_observations(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS git_baselines(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS git_candidates(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS git_deliveries(id TEXT PRIMARY KEY,body TEXT NOT NULL);`);
+ }
+ private save(table:'git_observations'|'git_baselines'|'git_candidates'|'git_deliveries',id:string,value:unknown){this.domain.db.prepare('INSERT INTO '+table+' VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(id,JSON.stringify(value));}
+ private get<T>(table:'git_observations'|'git_baselines'|'git_candidates'|'git_deliveries',id:string):T|undefined{const r=this.domain.db.prepare('SELECT body FROM '+table+' WHERE id=?').get(id);return r?JSON.parse(String(r.body)):undefined;}
+ private all<T>(table:'git_observations'|'git_deliveries'):T[]{return this.domain.db.prepare('SELECT body FROM '+table+' ORDER BY rowid').all().map(r=>JSON.parse(String(r.body)));}
+ candidate(id:string){return this.get<Candidate>('git_candidates',id);}
+ list(){return this.all<DeliveryResult>('git_deliveries');}
+ observations(taskId?:string){return this.all<AttemptObservation>('git_observations').filter(o=>!taskId||o.taskId===taskId||o.parentId===taskId);}
+ private async serial<T>(locks:Map<string,Promise<unknown>>,id:string,action:()=>Promise<T>):Promise<T>{
+  const previous=locks.get(id)??Promise.resolve();
+  const work=previous.catch(()=>{}).then(action);locks.set(id,work);
+  try{return await work;}finally{if(locks.get(id)===work)locks.delete(id);}
+ }
+ private async git(repo:RepositoryConfig,args:string[],index?:string,timeout=30000):Promise<string>{
+  try {const env=envBase();if(index)env.GIT_INDEX_FILE=index;return (await exec('git',[literal,...args],{cwd:repo.path,env,timeout,maxBuffer:8*1024*1024,encoding:'utf8',windowsHide:true})).stdout;}
+  catch(e){const code=(e as NodeJS.ErrnoException).code;throw Error('Git '+args[0]+' failed for '+repo.id+' ('+String(code??'unknown')+')');}
+ }
+ private config(repoId:string){const repo=this.project.get().repositories.find(r=>r.id===repoId&&r.kind==='project');if(!repo)throw Error('Unknown project repository '+repoId);return repo;}
+ private scoped(task:Task){return [...new Set(task.scope.writes.map(w=>w.repoId))].map(id=>({repo:this.config(id),roots:task.scope.writes.filter(w=>w.repoId===id).map(w=>w.path)}));}
+ private async head(repo:RepositoryConfig){return (await this.git(repo,['rev-parse','--verify','HEAD^{commit}'])).trim();}
+ private async branch(repo:RepositoryConfig){
+  const b=(await this.git(repo,['symbolic-ref','--short','HEAD'])).trim();
+  if(!repo.git.branch||b!==repo.git.branch)throw Error('Repository '+repo.id+' is not on its approved branch');
+  return b;
+ }
+ private async status(repo:RepositoryConfig):Promise<StatusEntry[]>{
+  const raw=await this.git(repo,['status','--porcelain=v1','-z','--untracked-files=all','--no-renames']);
+  return split0(raw).map(line=>({status:line.slice(0,2),path:line.slice(3)}));
+ }
+ private async observe(task:Task,all=false):Promise<RepoObservation[]>{
+  const repos=all?this.project.get().repositories.filter(r=>r.kind==='project'):this.scoped(task).map(x=>x.repo);
+  return Promise.all(repos.map(async repo=>({repoId:repo.id,head:await this.head(repo),branch:await this.branch(repo),status:await this.status(repo)})));
+ }
+ private async approvedBaseline(repo:RepositoryConfig,head:string):Promise<string>{
+  if(!/^[a-fA-F0-9]{40,64}$/.test(repo.baseline))throw Error('Repository '+repo.id+' requires immutable approved commit ID');
+  const approved=(await this.git(repo,['rev-parse','--verify',repo.baseline+'^{commit}'])).trim();
+  if(head===approved)return approved;
+  const known=this.list().flatMap(d=>d.repositories).some(r=>r.repoId===repo.id&&r.commit===head&&['COMMITTED','PUSHED','BLOCKED'].includes(r.status));
+  if(!known)throw Error('Repository HEAD is neither approved baseline nor recorded Factory delivery: '+repo.id);
+  await this.git(repo,['merge-base','--is-ancestor',approved,head]);
+  return approved;
+ }
+ async beforeAttempt(a:Attempt):Promise<AttemptObservation>{
+  if(!a.taskId||!['implementation','assistance'].includes(a.kind))throw Error('Source observation requires implementation/assistance task');
+  const task=this.domain.get<Task>('task',a.taskId),parent=task.parentId?this.domain.get<Task>('task',task.parentId):task;
+  return this.serial(this.parentLocks,parent.id,async()=>{
+   if(!this.get<Baseline>('git_baselines',parent.id)){
+    const repos=await this.observe(parent);
+    const approved=await Promise.all(repos.map(async r=>{
+     const cfg=this.config(r.repoId),roots=this.scoped(parent).find(x=>x.repo.id===r.repoId)!.roots;
+     if(r.status.some(s=>inScope(s.path,roots)))throw Error('Pre-existing changes in approved task scope; settle or explicitly include them before Factory starts: '+r.repoId);
+     return {repoId:r.repoId,baseline:await this.approvedBaseline(cfg,r.head),head:r.head};
+    }));
+    this.save('git_baselines',parent.id,{taskId:parent.id,repos:approved} satisfies Baseline);
+   }
+   const before=await this.observe(task,true);
+   const observation:AttemptObservation={attemptId:a.id,taskId:task.id,parentId:parent.id,before,at:now()};
+   this.save('git_observations',a.id,observation);return observation;
+  });
+ }
+ async afterAttempt(a:Attempt):Promise<AttemptObservation>{
+  if(!a.taskId)throw Error('Task attempt required');
+  const task=this.domain.get<Task>('task',a.taskId),parent=task.parentId??task.id;
+  const prior=this.get<AttemptObservation>('git_observations',a.id);
+  if(!prior)throw Error('Missing pre-attempt source observation');
+  const after=await this.observe(task,true),outsideChanges:{repoId:string;path:string}[]=[];
+  for(const r of after){
+   const before=prior.before?.find(b=>b.repoId===r.repoId);
+   const roots=this.scoped(task).find(x=>x.repo.id===r.repoId)?.roots??[];
+   for(const e of r.status)if(!inScope(e.path,roots)&&!before?.status.some(b=>b.path===e.path&&b.status===e.status))outsideChanges.push({repoId:r.repoId,path:e.path});
+  }
+  const o={...prior,parentId:parent,after,outsideChanges};this.save('git_observations',a.id,o);return o;
+ }
+ /** Build index from HEAD and only exact changed paths (including deletion/untracked; no ignored directories). */
+ private async tree(repo:RepositoryConfig,head:string,paths:string[]):Promise<{tree:string;entries:Entry[]}>{
+  const root=join(this.dataHome,'git-indexes');await mkdir(root,{recursive:true,mode:0o700});
+  const dir=await mkdtemp(join(root,'index-'));const index=join(dir,'index');
+  try{
+   await this.git(repo,['read-tree',head],index);
+   if(paths.length)await this.git(repo,['add','-A','--',...paths],index);
+   const tree=(await this.git(repo,['write-tree'],index)).trim();
+   const names=split0(await this.git(repo,['diff-tree','--no-commit-id','--name-only','--no-renames','-r','-z',head,tree]));
+   const entries:Entry[]=[];
+   // Use batched Git tree listings; no filesystem content scan or hashing ignored artifacts.
+   if(names.length){
+    const read=async(ref:string)=>{
+     const raw=await this.git(repo,['ls-tree','-z','-r',ref,'--',...names]);
+     return new Map(split0(raw).map(row=>{const tab=row.indexOf('\t');return [row.slice(tab+1),row.slice(0,tab)] as const;}));
+    };
+    const [before,after]=await Promise.all([read(head),read(tree)]);
+    for(const path of names.sort())entries.push({path,before:before.get(path)??null,after:after.get(path)??null});
+   }
+   return {tree,entries};
+  }finally{await rm(dir,{recursive:true,force:true});}
+ }
+ private deps(t:Task){
+  const parent=t.parentId?this.domain.get<Task>('task',t.parentId):undefined;
+  return [...new Set([...t.dependencies,...(parent?.dependencies??[])])].sort().map(id=>{const dep=this.domain.get<Task>('task',id);if(dep.status!=='COMPLETED')throw Error('Dependency no longer accepted: '+id);return {id,submissionId:dep.submissionId};});
+ }
+ private protect(owner:string,task:Task,writes=task.scope.writes){
+  const conflicts=this.reservations.acquire({attemptId:owner,writes,resources:[]});
+  if(conflicts.length)throw Error('Git evidence waiting for conflicting write reservation: '+conflicts[0]?.attemptId);
+ }
+ async capture(taskId:string,submissionId:string):Promise<Candidate>{
+  const existing=this.candidate(submissionId);if(existing?.status==='READY')return existing;
+  const task=this.domain.get<Task>('task',taskId),parent=task.parentId??task.id,owner='candidate:'+submissionId;
+  if(task.status!=='IN_REVIEW'||task.submissionId!==submissionId)throw Error('Current submitted candidate required');
+  const record:Candidate={submissionId,taskId,status:'BLOCKED',repos:[],dependencySubmissions:[],at:now()};
+  try{
+   this.protect(owner,task);
+   const baseline=this.get<Baseline>('git_baselines',parent);
+   if(task.scope.writes.length&&!baseline)throw Error('Pre-attempt approved source baseline missing');
+   for(const {repo,roots} of this.scoped(task)){
+    const head=await this.head(repo),branch=await this.branch(repo),b=baseline?.repos.find(x=>x.repoId===repo.id);
+    if(!b)throw Error('Approved repository baseline missing: '+repo.id);
+    await this.approvedBaseline(repo,head);
+    const entries=(await this.status(repo)).filter(s=>inScope(s.path,roots));
+    if(entries.some(e=>e.status[0]!==' '&&e.status[0]!=='?'))throw Error('Staged changes overlap candidate scope; settle staging before review: '+repo.id);
+    const result=await this.tree(repo,head,entries.map(x=>x.path));
+    record.repos.push({repoId:repo.id,baseline:b.baseline,head,branch,entries:result.entries});
+   }
+   record.dependencySubmissions=this.deps(task);
+   record.digest=digest({taskId,repos:record.repos.map(({repoId,baseline,branch,entries})=>({repoId,baseline,branch,entries})),prerequisites:record.dependencySubmissions});
+   record.status='READY';
+  }catch(e){record.reason=e instanceof Error?e.message:String(e);}
+  finally{this.reservations.release(owner);this.save('git_candidates',submissionId,record);}
+  return record;
+ }
+ private async currentEntries(repo:RepositoryConfig,head:string,roots:string[]){
+  const source=(await this.status(repo)).filter(e=>inScope(e.path,roots));
+  if(source.some(e=>e.status[0]!==' '&&e.status[0]!=='?'))throw Error('Staged changes overlap reviewed paths: '+repo.id);
+  return this.tree(repo,head,source.map(e=>e.path));
+ }
+ async verifyCandidate(taskId:string,submissionId:string):Promise<void>{
+  const task=this.domain.get<Task>('task',taskId),c=this.candidate(submissionId),owner='candidate:'+submissionId;
+  if(task.status!=='IN_REVIEW'||task.submissionId!==submissionId||!c||c.status!=='READY')throw Error('Current captured candidate required');
+  this.protect(owner,task);
+  try{
+   if(JSON.stringify(this.deps(task))!==JSON.stringify(c.dependencySubmissions))throw Error('Relevant prerequisite submission changed; candidate stale');
+   for(const cr of c.repos){
+    const repo=this.config(cr.repoId),head=await this.head(repo),branch=await this.branch(repo);
+    await this.approvedBaseline(repo,head);
+    const current=await this.currentEntries(repo,head,this.scoped(task).find(x=>x.repo.id===repo.id)!.roots);
+    if(branch!==cr.branch||JSON.stringify(current.entries)!==JSON.stringify(cr.entries))throw Error('Reviewed candidate stale in '+repo.id+'; re-review affected changes');
+   }
+  }finally{this.reservations.release(owner);}
+ }
+ private authorize(task:Task,candidate:Candidate,approval:{candidateDigest:string;commitMessage:string}){
+  if(task.status!=='IN_REVIEW'||task.submissionId!==candidate.submissionId||candidate.status!=='READY'||candidate.digest!==approval.candidateDigest)throw Error('Current exact reviewed candidate required');
+  if(!approval.commitMessage.trim()||approval.commitMessage.includes('\0'))throw Error('Reviewed commit message required');
+  const review=(this.domain.execute('review.list',{taskId:task.id}) as Record<string,unknown>[]).filter(r=>r.submissionId===candidate.submissionId).at(-1);
+  if(!review||review.result!=='PASS'||review.candidateDigest!==candidate.digest||review.commitMessage!==approval.commitMessage)throw Error('Independent approved candidate digest and exact message required');
+  const checks=(this.domain.execute('check.list',{taskId:task.id}) as Record<string,unknown>[]).filter(r=>r.submissionId===candidate.submissionId);
+  if(task.acceptanceCriteria.some(c=>checks.filter(k=>k.criterionId===c.id).at(-1)?.result!=='PASS'))throw Error('Required pre-delivery checks pending');
+  if(task.humanAcceptance&&task.ownerAcceptedSubmissionId!==candidate.submissionId)throw Error('Owner acceptance pending');
+  if(JSON.stringify(this.deps(task))!==JSON.stringify(candidate.dependencySubmissions))throw Error('Relevant prerequisite submission changed; candidate stale');
+  if((this.domain.execute('decision.list',{workflowId:task.workflowId}) as Record<string,unknown>[]).some(r=>r.status==='PENDING'&&(r.taskId?(r.taskId===task.id||r.taskId===task.parentId):!r.phaseId||r.phaseId===task.phaseId)))throw Error('Applicable owner decision pending');
+ }
+ async deliver(taskId:string,submissionId:string,approval:{candidateDigest:string;commitMessage:string}):Promise<DeliveryResult>{
+  const task=this.domain.get<Task>('task',taskId),candidate=this.candidate(submissionId);
+  if(!candidate||task.parentId)throw Error('Current top-level candidate required for Git delivery');
+  this.authorize(task,candidate,approval);
+  const prior=this.get<DeliveryResult>('git_deliveries',submissionId);
+  if(prior?.status==='PASS')return prior;
+  if(prior&&(prior.candidateDigest!==approval.candidateDigest||prior.commitMessage!==approval.commitMessage))throw Error('Existing delivery intent differs from review');
+  if(this.active.has(submissionId))throw Error('Delivery already running');
+  const record:DeliveryResult=prior??{submissionId,taskId,candidateDigest:approval.candidateDigest,commitMessage:approval.commitMessage,status:'PENDING',repositories:candidate.repos.map(r=>({repoId:r.repoId,status:'PENDING'})),at:now()};
+  const owner='delivery:'+submissionId;
+  this.active.add(submissionId);
+  try{
+   // Protect all approved writes while recomputing file set, including newly added paths.
+   this.protect(owner,task);
+   record.status='RUNNING';delete record.reason;this.save('git_deliveries',submissionId,record);
+   for(const cr of candidate.repos){
+    const rr=record.repositories.find(r=>r.repoId===cr.repoId)!;
+    await this.serial(this.repoLocks,cr.repoId,async()=>this.deliverRepo(record,rr,cr,task,candidate,approval));
+   }
+   record.status='PASS';
+  }catch(e){record.status='BLOCKED';record.reason=e instanceof Error?e.message:String(e);}
+  finally{this.active.delete(submissionId);if(!record.operation)this.reservations.release(owner);this.save('git_deliveries',submissionId,record);}
+  return record;
+ }
+ private async operation(record:DeliveryResult,repo:RepositoryConfig,stage:string,args:string[],timeout=30000){
+  // Persist uncertainty BEFORE mutation. A crash keeps the reservation for explicit recovery.
+  record.operation={repoId:repo.id,stage,startedAt:now()};this.save('git_deliveries',record.submissionId,record);
+  const result=await this.git(repo,args,undefined,timeout);delete record.operation;this.save('git_deliveries',record.submissionId,record);return result;
+ }
+ private async remoteHead(repo:RepositoryConfig,branch:string){
+  const result=(await this.git(repo,['ls-remote','--heads','--',repo.git.remote,'refs/heads/'+branch],undefined,120000)).trim();
+  return result?result.split(/\s/)[0]:undefined;
+ }
+ private async deliverRepo(record:DeliveryResult,rr:RepoDelivery,cr:CandidateRepo,task:Task,candidate:Candidate,approval:{candidateDigest:string;commitMessage:string}){
+  if(['PUSHED','NO_CHANGES'].includes(rr.status)||rr.status==='COMMITTED'&&!rr.stage)return;
+  const repo=this.config(cr.repoId),branch=await this.branch(repo),head=await this.head(repo);
+  this.authorize(this.domain.get<Task>('task',task.id),candidate,approval);
+  if(repo.git.autoPush&&(!repo.git.remote||repo.git.remote.startsWith('-')))throw Error('Approved remote required before delivery');
+  if(repo.git.autoPush&&repo.git.pushTriggersProduction&&cr.entries.length)throw Error('Automatic push triggers production; explicit release and target authorization required');
+  if(branch!==cr.branch||rr.commit&&(rr.branch!==branch||rr.remote!==repo.git.remote))throw Error('Approved delivery target changed; inspect before retry');
+  const roots=this.scoped(task).find(x=>x.repo.id===repo.id)!.roots;
+  if(!rr.commit||head===rr.headBefore){
+   await this.approvedBaseline(repo,head);
+   const current=await this.currentEntries(repo,head,roots);
+   if(JSON.stringify(current.entries)!==JSON.stringify(cr.entries))throw Error('Reviewed candidate stale in '+repo.id+'; re-review affected changes');
+   if(!cr.entries.length){rr.status='NO_CHANGES';this.save('git_deliveries',record.submissionId,record);return;}
+   if(!rr.commit){
+    const commit=(await this.git(repo,['commit-tree',current.tree,'-p',head,'-m',approval.commitMessage])).trim();
+    rr.headBefore=head;rr.tree=current.tree;rr.commit=commit;rr.branch=branch;rr.remote=repo.git.remote;rr.stage='REF';this.save('git_deliveries',record.submissionId,record);
+   }else if(rr.tree!==current.tree)throw Error('Stored commit tree differs from current reviewed candidate');
+   await this.operation(record,repo,'REF',['update-ref','refs/heads/'+branch,rr.commit!,head]);
+  }else if(head!==rr.commit){
+   if(rr.stage!=='PUSH')throw Error('Recorded commit and current branch diverged; inspect before retry');
+   await this.git(repo,['merge-base','--is-ancestor',rr.commit,head]);
+  }
+  rr.status='COMMITTED';if(rr.stage!=='PUSH')rr.stage='INDEX';this.save('git_deliveries',record.submissionId,record);
+  // Compare exact committed tree; reset only reviewed paths in real index to new HEAD, preserving other staging.
+  const actualTree=(await this.git(repo,['rev-parse','--verify',rr.commit!+'^{tree}'])).trim();
+  if(actualTree!==rr.tree)throw Error('Recorded commit tree mismatch');
+  if(rr.stage==='INDEX'){
+   const paths=cr.entries.map(e=>e.path);
+   const index=new Map(split0(await this.git(repo,['ls-files','--stage','-z','--',...paths])).map(line=>{const tab=line.indexOf('\t');const [mode,oid,stage]=line.slice(0,tab).split(' ');if(stage!=='0')throw Error('Unmerged reviewed index entry');return [line.slice(tab+1),mode+' blob '+oid];}));
+   for(const e of cr.entries){const current=index.get(e.path)??null;if(current!==e.before&&current!==e.after)throw Error('Reviewed path staging changed during delivery; inspect before retry: '+e.path);}
+   await this.operation(record,repo,'INDEX',['reset','-q',rr.commit!,'--',...paths]);
+  }
+  if(!repo.git.autoPush){delete rr.stage;delete record.operation;this.save('git_deliveries',record.submissionId,record);return;}
+  rr.stage='PUSH';this.save('git_deliveries',record.submissionId,record);
+  const remote=await this.remoteHead(repo,branch);
+  if(remote!==rr.commit){
+   try{await this.operation(record,repo,'PUSH',['push','--',repo.git.remote,rr.commit!+':refs/heads/'+branch],120000);}
+   catch(e){if(await this.remoteHead(repo,branch)!==rr.commit)throw e;}
+  }
+  if(await this.remoteHead(repo,branch)!==rr.commit)throw Error('Remote branch does not confirm reviewed commit');
+  rr.status='PUSHED';delete rr.stage;delete record.operation;this.save('git_deliveries',record.submissionId,record);
+ }
+ /** Crash recovery: read-only/alternate-index captures cannot leave a workspace writer. Interrupted mutation intent remains protected. */
+ reconcileReservations(){
+  const blockers:string[]=[];
+  for(const r of this.reservations.list()){
+   if(r.attemptId.startsWith('candidate:'))this.reservations.release(r.attemptId);
+   else if(r.attemptId.startsWith('delivery:')){
+    const id=r.attemptId.slice('delivery:'.length),d=this.get<DeliveryResult>('git_deliveries',id);
+    if(d?.operation){d.status='BLOCKED';d.reason='Interrupted Git mutation; inspect actual ref/remote state before retry';this.save('git_deliveries',id,d);blockers.push(id);}
+    else this.reservations.release(r.attemptId);
+   }
+  }
+  return blockers;
+ }
+}

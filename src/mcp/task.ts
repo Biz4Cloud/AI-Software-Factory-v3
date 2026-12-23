@@ -21,8 +21,8 @@ const tools:Tool[]=[
  tool('report_blocker','Record semantic ambiguity, unresolved conflict or decomposition need',{category:string,description:string},['category','description']),
  tool('propose_work','Record a proposed plan, decomposition or amendment, not approval',{proposal:anything,reason:string},['proposal','reason']),
  tool('resolve_issue','Record concrete resolution of your assigned semantic issue',{id:string,resolution:string},['id','resolution']),
- tool('submit_candidate','Stage candidate for submission after contributing processes settle',{outcome:string,baseline:anything,changes:anything,evidence:anything,limitations:anything},['outcome']),
- tool('submit_review','Stage independent review result for current candidate',{submissionId:string,result:string,findings:anything},['submissionId','result']),
+ tool('submit_candidate','Stage candidate for submission after contributing processes settle',{outcome:string,baseline:anything,changes:anything,evidence:anything,limitations:anything,checks:array},['outcome']),
+ tool('submit_review','Stage independent review result for current candidate',{submissionId:string,result:string,findings:anything,candidateDigest:string,commitMessage:string},['submissionId','result']),
  tool('submit_check','Stage criterion result for current candidate',{submissionId:string,criterionId:string,result:string,evidence:anything},['submissionId','criterionId','result']),
  tool('report_continuation','Report work completed, outstanding work, paths, evidence and reason; does not terminate process',{completed:string,outstanding:string,paths:array,evidence:anything,reason:string},['completed','outstanding','reason']),
  tool('report_assistance_result','Return specialist findings/changes to the requester',{result:string,evidence:anything},['result']),
@@ -83,7 +83,7 @@ export class TaskMcp{
     if(d.list<Attempt>('attempt',{taskId:a.taskId}).some(x=>x.id!==a.id&&['QUEUED','RUNNING'].includes(x.status)))throw Error('Settle contributing attempts before submission');
     return this.scheduler.report(a,'submit',p);
    }
-   case 'submit_review':return this.scheduler.report(a,'review',p);
+   case 'submit_review':{const task=d.get<Task>('task',a.taskId!);if(task.requiredDelivery&&this.scheduler.project.getProfile(a.profileId).role!=='code-review')throw Error('Source candidate approval requires independent Code Review profile');return this.scheduler.report(a,'review',p);}
    case 'submit_check':return this.scheduler.report(a,'check',p);
    default:throw Error('Unknown Task MCP operation');
   }

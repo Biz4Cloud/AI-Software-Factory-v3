@@ -9,7 +9,7 @@ export interface RepositoryConfig {
   path: string;
   kind: 'project' | 'reference';
   baseline: string;
-  git: { branch: string; remote: string; autoPush: boolean };
+  git: { branch: string; remote: string; autoPush: boolean; pushTriggersProduction?: boolean };
 }
 export interface CredentialReference {
   mechanism: string;
@@ -94,8 +94,8 @@ function repo(value: unknown): RepositoryConfig {
   const v = object(value, 'Repository'); allowed(v, ['id','path','kind','baseline','git'], 'repository');
   if (v.kind !== 'project' && v.kind !== 'reference') throw new Error('Repository kind must be project or reference');
   const g = v.git === undefined ? {} : object(v.git, 'Git policy');
-  allowed(g, ['branch','remote','autoPush'], 'git policy');
-  const git = { branch: text(g.branch ?? '', 'Git branch', true), remote: noEmbeddedCredentials(text(g.remote ?? '', 'Git remote', true), 'Git remote'), autoPush: flag(g.autoPush ?? (v.kind === 'project'), 'Auto push') };
+  allowed(g, ['branch','remote','autoPush','pushTriggersProduction'], 'git policy');
+  const git = { branch: text(g.branch ?? '', 'Git branch', true), remote: noEmbeddedCredentials(text(g.remote ?? '', 'Git remote', true), 'Git remote'), autoPush: flag(g.autoPush ?? (v.kind === 'project'), 'Auto push'), ...(g.pushTriggersProduction!==undefined?{pushTriggersProduction:flag(g.pushTriggersProduction,'Push triggers production')}: {}) };
   if (v.kind === 'reference' && git.autoPush) throw new Error('Reference repositories cannot be configured for push');
   return { id: id(v.id,'repository id'), path: canonicalPath(text(v.path, 'Repository path')), kind: v.kind, baseline: text(v.baseline ?? '', 'Approved baseline', true), git };
 }

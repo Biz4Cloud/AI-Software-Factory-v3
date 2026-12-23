@@ -63,9 +63,11 @@ test('authorized lifecycle, attempt versus delivery, dependencies, owner accepta
   assert.throws(() => cmd('task.accept', { id: 'source' }), { code: 'CHECKS_PENDING' });
   check(cmd, 'source', candidate.id);
   const self = attempt(cmd, 'source', 'verification');
-  assert.throws(() => cmd('task.review', { id: 'source', submissionId: candidate.id, attemptId: self.id, result: 'PASS' }), { code: 'NOT_INDEPENDENT' });
+  assert.throws(() => cmd('task.review', { id:'source', submissionId:candidate.id, attemptId:self.id, result:'PASS' }),{code:'STALE_EVIDENCE'});
+  cmd('task.candidate',{id:'source',submissionId:candidate.id,candidateDigest:'digest'});
+  assert.throws(() => cmd('task.review', { id: 'source', submissionId: candidate.id, attemptId: self.id, result: 'PASS', candidateDigest:'digest',commitMessage:'Implement source' }), { code: 'NOT_INDEPENDENT' });
   const independent = attempt(cmd, 'source', 'verification', 'reviewer');
-  cmd('task.review', { id: 'source', submissionId: candidate.id, attemptId: independent.id, result: 'PASS' });
+  cmd('task.review', { id: 'source', submissionId: candidate.id, attemptId: independent.id, result: 'PASS',candidateDigest:'digest',commitMessage:'Implement source' });
   cmd('task.delivery', { id: 'source', submissionId: candidate.id, result: 'BLOCKED' });
   assert.throws(() => cmd('task.accept', { id: 'source' }), { code: 'DELIVERY_PENDING' });
   cmd('task.delivery', { id: 'source', submissionId: candidate.id, result: 'PASS' });
