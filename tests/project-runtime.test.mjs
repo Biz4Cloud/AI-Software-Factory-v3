@@ -54,6 +54,7 @@ test('runtime applies project commands, protects active scope and persists confi
     assert.equal((await command('project.get')).repositories[1].baseline, 'other-revised');
     assert.equal((await command('project.profile', { id: profile.id })).systemPrompt, 'Custom complete prompt');
     await command('workflow.pause', { id: 'plan' });
+    for(const a of await command('attempt.list',{workflowId:'plan'}))if(a.status==='QUEUED')await command('scheduler.cancelQueued',{id:a.id,reason:'Test revalidation'});
     const authorized = [{ ...repositories[0], baseline: 'app-revalidated' }, revisedOther[1]];
     await assert.rejects(command('project.configure', { repositories: authorized, revalidation: { taskIds: ['other'], reason: 'Wrong scope' } }));
     await command('project.configure', { repositories: authorized, revalidation: { taskIds: ['task'], reason: 'Owner confirms updated baseline' } });

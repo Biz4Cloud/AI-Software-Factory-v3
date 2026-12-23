@@ -6,6 +6,8 @@ import { Domain, type Workflow, type Attempt, type Task } from '../domain/index.
 import { ProjectConfigStore } from '../project/config.js';
 import { Scheduler } from './scheduler.js';
 import { TaskMcp } from '../mcp/task.js';
+import { ProcessSupervisor, type ProcessResult } from '../runtime/process.js';
+import { ClaudeHostRunner } from '../agents/session.js';
 import { VERSION, type RuntimeStatus } from '../contracts/runtime.js';
 
 export interface Engine {
@@ -53,13 +55,41 @@ export async function serve(home: string): Promise<Engine> {
   let project: ProjectConfigStore | undefined;
   let scheduler: Scheduler | undefined;
   let mcp: TaskMcp | undefined;
+  let supervisor: ProcessSupervisor | undefined;
+  let runner: ClaudeHostRunner | undefined;
+  let capability: Awaited<ReturnType<ClaudeHostRunner['probe']>> | undefined;
+  const launches=new Set<Promise<unknown>>(), completions=new Set<Promise<unknown>>();
+  let scheduled=false;
+  const settle=(r:ProcessResult)=>{
+    if(r.settled&&domain!.get<Attempt>('attempt',r.attemptId).status==='RUNNING')scheduler!.settle(r.attemptId,r.outcome,r.reason);
+    mcp!.revoke(r.attemptId);
+  };
+  const kick=()=>{
+    if(status!=='RUNNING'||scheduled||!runner)return;
+    scheduled=true;queueMicrotask(()=>{
+      scheduled=false;if(status!=='RUNNING')return;
+      try{for(const a of scheduler!.schedule()){
+        const details=a.details&&typeof a.details==='object'?a.details as Record<string,unknown>:{};
+        const p=runner!.launch(a,{resume:typeof details.resumeAttemptId==='string'?details.resumeAttemptId:undefined,context:details.context}).then(process=>{
+          const done=process.completion.then(r=>{settle(r);kick();}).catch(e=>console.error('Session settlement: '+String(e)));
+          completions.add(done);void done.finally(()=>completions.delete(done));
+        }).catch(e=>{
+          const r=supervisor!.get(a.id);
+          if(!r||r.state==='EXITED')settle({attemptId:a.id,settled:true,outcome:'FAILED',reason:String(e),code:null,signal:null});
+          else console.error('Session launch requires reconciliation: '+a.id);
+          kick();
+        });
+        launches.add(p);void p.finally(()=>launches.delete(p));
+      }}catch(e){console.error('Scheduler: '+String(e));}
+    });
+  };
   let runId: number | undefined;
   let stopping: Promise<void> | undefined;
   const result = (): RuntimeStatus => ({ state: status, version: VERSION, dataHome: home, pid: process.pid, startedAt: address.startedAt, now: new Date().toISOString() });
   const server = createServer((req, res) => {
     if(req.url==='/mcp'){
       if(status!=='RUNNING'||!mcp){json(res,503,{ok:false,error:{code:'NOT_RUNNING',message:'Engine is not ready'}});return;}
-      void mcp.handle(req,res);return;
+      void mcp.handle(req,res).finally(kick);return;
     }
     if (!authenticated(req.headers.authorization, address.token)) {
       json(res, 401, { ok: false, error: { code: 'UNAUTHORIZED', message: 'Invalid session' } });
@@ -74,7 +104,7 @@ export async function serve(home: string): Promise<Engine> {
         json(res, 503, { ok: false, error: { code: 'NOT_RUNNING', message: 'Engine is not ready' } });
         return;
       }
-      void commandInput(req).then(({ command, input }) => {
+      void commandInput(req).then(async ({ command, input }) => {
         if (status !== 'RUNNING' || !domain) throw new Error('Engine is not running');
         let output: unknown;
         if(command==='project.configure'){
@@ -83,12 +113,17 @@ export async function serve(home: string): Promise<Engine> {
           catch(e){store!.db.exec('ROLLBACK');throw e;}
         }else if(command.startsWith('project.'))output=project!.dispatch(command,input);
         else if(command.startsWith('scheduler.'))output=scheduler!.dispatch(command,input);
+        else if(command==='session.probe'){capability=await runner!.probe();output=capability;}
+        else if(command==='session.list')output=supervisor!.list();
+        else if(command==='session.logs'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string')output=supervisor!.logs(input.id);
+        else if(command==='session.stop'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string')output=await supervisor!.stop(input.id,'Operator interruption');
         else if(['attempt.create','attempt.start','attempt.finish','task.start','task.submit','task.review','task.check','task.delivery'].includes(command))throw new Error('Operation is engine-supervised; use workflow and scheduler commands');
         else if(command==='task.accept'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&scheduler!.blockingIssues(domain.get<Task>('task',input.id)).length)throw new Error('Resolve applicable semantic blockers first');
         else if(command==='task.create'&&project!.get().policy.requireOwnerAcceptance&&input&&typeof input==='object'&&!('parentId' in input))output=domain.execute(command,{...input,humanAcceptance:true});
         else if(command==='task.edit'&&project!.get().policy.requireOwnerAcceptance&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&!domain.get<Task>('task',input.id).parentId&&'patch' in input&&input.patch&&typeof input.patch==='object')output=domain.execute(command,{...input,patch:{...input.patch,humanAcceptance:true}});
         else output=domain.execute(command, input);
         json(res, 200, { ok: true, data: output ?? null });
+        kick();
       }).catch(e => {
         if (!res.headersSent && !res.destroyed) json(res, 400, { ok: false, error: { code: 'COMMAND_FAILED', message: e instanceof Error ? e.message : String(e) } });
       });
@@ -106,7 +141,12 @@ export async function serve(home: string): Promise<Engine> {
   server.headersTimeout = 5000;
   const stop = (): Promise<void> => stopping ??= (async () => {
     status = 'STOPPING';
-    try { if (runId !== undefined) store?.finishRun(runId); }
+    try {
+      await Promise.allSettled([...launches]);
+      await supervisor?.stopAll('Runtime stop');
+      await Promise.allSettled([...completions]);
+      if (runId !== undefined) store?.finishRun(runId);
+    }
     finally {
       store?.close();
       // Keep the exclusive listener until state cleanup finishes.
@@ -144,11 +184,32 @@ export async function serve(home: string): Promise<Engine> {
       d.revalidateConfiguration(ids,authorization.reason,after.policy.requireOwnerAcceptance);
       return true;
     }});
-    scheduler=new Scheduler(domain,project);
+    scheduler=new Scheduler(domain,project,a=>{
+      const profile=project!.get().profiles.find(p=>p.id===a.profileId);
+      if(!project!.get().repositories.some(r=>r.kind==='project'))return {code:'PROJECT_REPOSITORY_REQUIRED',detail:'Configure a prepared project repository'};
+      if(profile?.executionContext==='container')return {code:'DOCKER_RUNNER_NOT_AVAILABLE',detail:'Container worker integration is T06'};
+      if(!capability?.available)return {code:'CLAUDE_NOT_AVAILABLE',detail:capability?.reason??'Checking configured Claude Code installation'};
+      return undefined;
+    });
     mcp=new TaskMcp(scheduler);
+    supervisor=new ProcessSupervisor(store.db);
+    runner=new ClaudeHostRunner(supervisor,project,mcp,{dataHome:home,mcpUrl:'http://127.0.0.1:'+address.port+'/mcp'});
+    for(const r of await supervisor.reconcile())settle(r);
+    for(const r of supervisor.list().filter(x=>x.state==='EXITED'&&x.outcome)){
+      if(domain.get<Attempt>('attempt',r.attemptId).status==='RUNNING')settle({attemptId:r.attemptId,settled:true,outcome:r.outcome!,reason:r.reason??'Recorded exit recovered',code:r.code??null,signal:r.signal??null,providerSessionRef:r.providerSessionRef});
+    }
+    // Supervisor records are persisted before spawn. An admission without a record
+    // was interrupted before launch; an existing unknown record retains its reservation.
+    for(const a of domain.list<Attempt>('attempt').filter(x=>x.status==='RUNNING'&&!supervisor!.get(x.id)))settle({attemptId:a.id,settled:true,outcome:'FAILED',reason:'Engine interrupted before supervised process launch',code:null,signal:null});
+    for(const r of scheduler.reservations.list()){
+      const a=domain.get<Attempt>('attempt',r.attemptId);
+      if(a.status!=='RUNNING'&&(!supervisor.get(a.id)||supervisor.get(a.id)?.state==='EXITED'))scheduler.reservations.release(a.id);
+    }
     runId = store.beginRun(process.pid, address.startedAt);
     status = 'RUNNING';
     await publishEndpoint(home, address);
+    void runner.probe().then(x=>{capability=x;kick();}).catch(e=>console.error('Claude Code capability check: '+String(e)));
+    kick();
   } catch (e) { await stop(); throw e; }
   return { address, stop };
 }

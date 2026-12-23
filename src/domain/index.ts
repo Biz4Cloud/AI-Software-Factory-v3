@@ -21,7 +21,7 @@ export interface Task extends RecordBase {
   scope: WorkScope; deliverables: string[]; acceptanceCriteria: Criterion[]; dependencies: string[];
   executionMode: 'DIRECT' | 'DECOMPOSED'; primaryAgent: string; contributingAgents: string[];
   references: string[]; outOfScope: string[]; reviewRequirements: string[]; humanAcceptance: boolean;
-  requiresReview: boolean; requiredDelivery: boolean; approved: boolean; status: TaskStatus;
+  requiresReview: boolean; requiredDelivery: boolean; hostWorkAuthorized: boolean; approved: boolean; status: TaskStatus;
   startedAt?: string; completedAt?: string; submissionId?: string; ownerAcceptedSubmissionId?: string;
 }
 export interface Attempt extends RecordBase {
@@ -90,7 +90,8 @@ function definition(input: Input, parent?: Task): Omit<Task, keyof RecordBase | 
     references: texts(input.references, 'references'), outOfScope: texts(input.outOfScope, 'outOfScope'),
     reviewRequirements: texts(input.reviewRequirements, 'reviewRequirements'), humanAcceptance: bool(input.humanAcceptance, 'humanAcceptance'),
     requiresReview: bool(input.requiresReview, 'requiresReview') || (!parent && parsedWrites.length > 0),
-    requiredDelivery: bool(input.requiredDelivery, 'requiredDelivery') || (!parent && parsedWrites.length > 0)
+    requiredDelivery: bool(input.requiredDelivery, 'requiredDelivery') || (!parent && parsedWrites.length > 0),
+    hostWorkAuthorized: bool(input.hostWorkAuthorized,'hostWorkAuthorized',parent?.hostWorkAuthorized??false)
   };
 }
 
@@ -167,6 +168,7 @@ export class Domain {
     for (const write of task.scope.writes) {
       if (!parent.scope.writes.some(p => p.repoId === write.repoId && (p.path === '.' || p.path === write.path || write.path.startsWith(p.path.replace(/\/$/,'') + '/')))) fail('SCOPE_EXTENSION','Subtask write scope exceeds parent scope');
     }
+    if(task.hostWorkAuthorized&&!parent.hostWorkAuthorized)fail('SCOPE_EXTENSION','Host work authorization exceeds parent scope');
     if (task.scope.resources.some(r => !parent.scope.resources.includes(r))) fail('SCOPE_EXTENSION','Subtask resource scope exceeds parent scope');
   }
   private canSettle(w: Workflow): boolean {
@@ -376,7 +378,7 @@ export class Domain {
         if(terminal(t)) fail('INVALID_STATE','Reopen accepted work before editing');
         const patch=obj(p.patch); const parent=t.parentId?this.get<Task>('task',t.parentId):undefined;
         const n: Task={...t,...definition({...t,...patch},parent)};
-        const material=['description','scope','deliverables','acceptanceCriteria','dependencies','executionMode','outOfScope','humanAcceptance','reviewRequirements','requiresReview','requiredDelivery'] as const;
+        const material=['description','scope','deliverables','acceptanceCriteria','dependencies','executionMode','outOfScope','humanAcceptance','reviewRequirements','requiresReview','requiredDelivery','hostWorkAuthorized'] as const;
         const changed=material.some(k=>JSON.stringify(n[k])!==JSON.stringify(t[k]));
         if(t.approved&&changed&&!bool(p.ownerAuthorized,'ownerAuthorized')) fail('OWNER_AUTHORIZATION_REQUIRED','Material amendment requires explicit owner authorization');
         this.validateGraph(n);

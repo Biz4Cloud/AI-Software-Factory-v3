@@ -19,7 +19,7 @@ const roleFor=(kind:AttemptKind,role:string)=>kind==='planning'?role==='planning
 /** One synchronous scheduler on the engine's writer. No process launch or filesystem scan here. */
 export class Scheduler {
  readonly reservations:Reservations;
- constructor(readonly domain:Domain, readonly project:ProjectConfigStore){
+ constructor(readonly domain:Domain, readonly project:ProjectConfigStore, private readonly launchBlocker?: (a:Attempt)=>Waiting|undefined){
   this.reservations=new Reservations(domain.db);
   domain.db.exec(`CREATE TABLE IF NOT EXISTS scheduler_intents (id TEXT PRIMARY KEY,body TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS scheduler_issues (id TEXT PRIMARY KEY,body TEXT NOT NULL);
@@ -74,11 +74,12 @@ export class Scheduler {
   if(a.status!=='QUEUED')return [{code:'NOT_QUEUED'}];
   const w=this.domain.get<Workflow>('workflow',a.workflowId);
   const reasons:Waiting[]=[];
+  const blocked=this.launchBlocker?.(a);if(blocked)reasons.push(blocked);
   if(a.kind==='planning'?['PAUSED','COMPLETED','CANCELLED'].includes(w.status):w.status!=='ACTIVE')reasons.push({code:'WORKFLOW_NOT_ACTIVE',detail:w.status});
   if(this.domain.list<Workflow>('workflow').some(x=>x.id!==w.id&&x.status==='ACTIVE'))reasons.push({code:'OTHER_WORKFLOW_ACTIVE'});
   const running=this.domain.list<Attempt>('attempt').filter(x=>x.status==='RUNNING');
   if(running.some(x=>x.workflowId!==w.id))reasons.push({code:'OTHER_WORKFLOW_UNSETTLED'});
-  try{const profile=this.project.snapshotProfile(a.profileId);if(!roleFor(a.kind,profile.role))reasons.push({code:'PROFILE_ROLE_MISMATCH'});if(profile.executionContext==='host'&&worker(a)&&a.kind!=='investigation'&&!this.project.get().policy.allowHostWork)reasons.push({code:'HOST_WORK_NOT_AUTHORIZED'});}
+  try{const profile=this.project.snapshotProfile(a.profileId);if(!roleFor(a.kind,profile.role))reasons.push({code:'PROFILE_ROLE_MISMATCH'});if(profile.executionContext==='host'&&isWriting(a)&&['development','devops'].includes(profile.role)&&(!this.project.get().policy.allowHostWork||!a.taskId||!this.domain.get<Task>('task',a.taskId).hostWorkAuthorized))reasons.push({code:'HOST_WORK_NOT_AUTHORIZED'});}
   catch(e){reasons.push({code:'PROFILE_UNAVAILABLE',detail:String(e)});}
   if(worker(a)&&running.filter(worker).length>=this.project.get().execution.capacity)reasons.push({code:'CAPACITY'});
   if(a.kind==='coordination'&&running.some(x=>x.kind==='coordination'))reasons.push({code:'COORDINATOR_BUSY'});
@@ -212,12 +213,13 @@ export class Scheduler {
    try {this.project.snapshotProfile(t.primaryAgent);}catch(e){reasons.push({code:'PROFILE_UNAVAILABLE',detail:String(e)});}
    if(attempts.some(a=>a.kind==='implementation')&&!attempts.some(a=>a.kind==='implementation'&&active(a)))reasons.push({code:'CONTINUATION_REQUIRED',detail:'Prior attempt settled without submission or re-admission'});
   }
-  return {...eligibility,state:reasons.some(r=>r.code==='PROFILE_UNAVAILABLE'||r.code==='CONTINUATION_REQUIRED'||r.code==='HOST_WORK_NOT_AUTHORIZED'||r.code==='SEMANTIC_ISSUE')?'BLOCKED':eligibility.state==='READY'&&reasons.length?'WAITING':eligibility.state,reasons};
+  return {...eligibility,state:reasons.some(r=>r.code==='PROFILE_UNAVAILABLE'||r.code==='CONTINUATION_REQUIRED'||r.code==='HOST_WORK_NOT_AUTHORIZED'||r.code==='SEMANTIC_ISSUE'||r.code==='CLAUDE_NOT_AVAILABLE'||r.code==='DOCKER_RUNNER_NOT_AVAILABLE')?'BLOCKED':eligibility.state==='READY'&&reasons.length?'WAITING':eligibility.state,reasons};
  }
  dispatch(command:string,raw:unknown={}):unknown{
   const p=object(raw);
   switch(command){
    case 'scheduler.queue':return this.queue(p);
+   case 'scheduler.cancelQueued':{const id=str(p.id,'attempt id');if(this.domain.get<Attempt>('attempt',id).status!=='QUEUED')throw Error('Only a queued attempt can be cancelled without process settlement');return this.settle(id,'CANCELLED',str(p.reason,'reason'));}
    case 'scheduler.status':return {attempts:this.domain.list<Attempt>('attempt').filter(a=>a.status==='QUEUED').map(a=>({id:a.id,reasons:this.waiting(a)})),tasks:this.domain.list<Task>('task').map(t=>this.taskWaiting(t)),reservations:this.reservations.list(),issues:this.issues()};
    case 'scheduler.reports':return this.reports(typeof p.attemptId==='string'?p.attemptId:undefined);
    case 'scheduler.retryIssue':return this.retryIssue(str(p.id,'id'),str(p.reason,'reason'));
