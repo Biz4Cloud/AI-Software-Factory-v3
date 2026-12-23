@@ -4,7 +4,7 @@ AI Software Factory is a local-first system for turning prepared software projec
 
 Target initial engine release: `0.3.0`.
 
-The project begins with a clean implementation and has no legacy migration or backward-compatibility obligation. Development is authorized and in progress.
+The project begins with a clean implementation and has no legacy migration or backward-compatibility obligation. Development follows the approved implementation plan; release acceptance is tracked separately.
 
 ## Product definition
 
@@ -30,4 +30,4 @@ node dist/cli/main.js runtime status --data-home /path/to/factory-data
 node dist/cli/main.js runtime stop --data-home /path/to/factory-data
 ```
 
-The data home must be outside project repositories. Full worker/provider integration and release instructions follow subsequent tasks.
+The data home must be outside project repositories. See [Operations](docs/Operations.md) for packaging, setup and usage, and [Implementation status](docs/ImplementationStatus.md) for actual verification and limitations.

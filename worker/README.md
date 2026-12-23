@@ -9,3 +9,20 @@ Repository mapping is stable: each configured repository ID is mounted at `/work
 The engine passes a short-lived Task MCP credential via a private read-only session configuration file, removed when the attempt settles. Claude provider credentials are supplied at launch through explicit environment variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` or configured credential references delivered by the environment integration); no credentials baked into the image or stored in project source. Other service credentials follow the same configured project-level environment contract.
 
 Real Docker/Claude execution and host-network connectivity are required acceptance evidence. In an environment without Docker, capability is visibly blocked; no simulated worker is substituted.
+
+## Build the reference image
+
+From the repository root, on the owner-prepared Linux Docker host:
+
+```sh
+docker build -f worker/Dockerfile --build-arg BASE_IMAGE=node:24-bookworm-slim \
+  --build-arg CLAUDE_CODE_VERSION="$APPROVED_CLAUDE_VERSION" \
+  -t factory-worker:0.3.0 worker
+```
+
+Set `APPROVED_CLAUDE_VERSION` to an exact compatible CLI version before building.
+For reproducibility, set `BASE_IMAGE` to the approved base-image digest. Extend
+the image with only the project-required SDKs and tooling; Factory does not
+install those. Do not add credentials. Configure its local image tag in Factory
+and check the host and worker capabilities before starting work. The reference
+recipe has not been built in the current development environment.
