@@ -107,7 +107,7 @@ The engine's scheduling loop is deterministic:
 1. Determine eligible work from approved scope, settled prerequisites, resources and instance capacity.
 2. Launch the eligible work using its assigned, enabled agent profile and that profile's configured model; record its attempt and active reservations.
 3. Observe results, relevant evidence and execution outcome; free or retain protection only as required by the actual remaining work.
-4. Verify the submitted task output according to the approved verification policy. Accept automatically when required criteria are satisfied, unless owner acceptance is explicitly required.
+4. Verify the submitted task output according to the approved verification policy. Accept automatically when required criteria, checks and applicable delivery operations are satisfied and any explicitly required owner acceptance has been recorded, as defined in the Task Model and Execution Model.
 5. Make eligible downstream work available; if a task fails, target the defect or report an actionable blocker.
 
 Coordinator sessions deal with semantic decisions: meaningful decomposition, unresolved implementation issues, review interpretation and necessary owner questions. Ordinary scheduling, task-state transitions, capacity calculations, timeouts, lock release and displaying blockers neither require coordinator participation nor wait for its approval. Do not wake a coordinator simply because time has elapsed. Automatic retry is bounded and tied to a reason; failures requiring a decision produce a structured owner request rather than an unproductive loop.
