@@ -55,7 +55,7 @@ These are internal responsibilities of a modular engine, not six separately depl
 | Agent provider | Claude Code, with model selection per configured agent profile |
 | Worker runtime | Linux containers on Docker; shared project source access and read-only reference repositories |
 | Operator interface | TypeScript VS Code extension, structured CLI responses |
-| Initial host target | Windows 11 / Docker Desktop; no additional host-platform implementation for v0.3 |
+| Initial host target | Local host with supported Node.js, Claude Code and Docker; develop and verify on an available Linux host first. Windows 11 / Docker Desktop is not a mandatory verification target for the initial development run; avoid platform lock-in, but do not claim unverified host compatibility. |
 
 TypeScript/Node.js and SQLite are the selected foundation because the previous Factory has already exercised these tools, and the VS Code client uses TypeScript. This is a clean architecture, not a requirement to copy the old package tree, native helper or dependencies. In particular, no native addon, separate database server, generic provider adapter or custom message broker is assumed.
 
