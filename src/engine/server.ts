@@ -8,6 +8,7 @@ import { Scheduler } from './scheduler.js';
 import { TaskMcp } from '../mcp/task.js';
 import { ProcessSupervisor, type ProcessResult } from '../runtime/process.js';
 import { ClaudeHostRunner } from '../agents/session.js';
+import { WorkRequests } from '../workflows/request.js';
 import { PlanWorkflow } from '../workflows/plan.js';
 import { ExternalIntegration } from './external.js';
 import { GitDelivery } from '../delivery/git.js';
@@ -65,6 +66,7 @@ export async function serve(home: string): Promise<Engine> {
   let git: GitDelivery | undefined;
   let external: ExternalIntegration | undefined;
   let plans:PlanWorkflow|undefined;
+  let requests:WorkRequests|undefined;
   let observerTimer: ReturnType<typeof setInterval> | undefined;
   let observerCycle: Promise<unknown> | undefined;
   const gitWork=new Map<string,Promise<unknown>>();
@@ -115,7 +117,7 @@ export async function serve(home: string): Promise<Engine> {
     if(status!=='RUNNING'||scheduled||!runner)return;
     scheduled=true;queueMicrotask(()=>{
       scheduled=false;if(status!=='RUNNING')return;
-      try{for(const a of scheduler!.schedule()){
+      try{requests!.advance();for(const a of scheduler!.schedule()){
         const details=a.details&&typeof a.details==='object'?a.details as Record<string,unknown>:{};
         const selected=project!.getProfile(a.profileId).executionContext==='container'?docker!:runner!;
         const observe=a.taskId&&['implementation','assistance'].includes(a.kind);
@@ -176,8 +178,11 @@ export async function serve(home: string): Promise<Engine> {
           catch(e){store!.db.exec('ROLLBACK');throw e;}
           if(dockerCapability?.image!==project!.get().execution.workerImage){dockerCapability=undefined;void docker!.probe().then(c=>{dockerCapability=c;kick();}).catch(e=>console.error('Docker worker check: '+String(e)));}
         }else if(command.startsWith('project.'))output=project!.dispatch(command,input);
+        else if(command.startsWith('request.'))output=requests!.execute(command,input);
         else if(command.startsWith('plan.'))output=plans!.dispatch(command,input);
         else if(command==='workflow.approve'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&domain.get<Workflow>('workflow',input.id).type==='PLAN')output=plans!.dispatch('plan.approve',input);
+        else if(command==='workflow.approve')throw Error('Use request.authorize to authorize a specific Work Request solution');
+        else if(['workflow.start','workflow.resume'].includes(command)&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&domain.get<Workflow>('workflow',input.id).type==='REQUEST')output=requests!.execute('request.start',input);
         else if(command==='task.edit'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&domain.get<Workflow>('workflow',domain.get<Task>('task',input.id).workflowId).type==='PLAN')output=plans!.dispatch('plan.edit',{...input,id:domain.get<Task>('task',input.id).workflowId,taskId:input.id});
         else if(command.startsWith('service.')||command.startsWith('external.'))output=await external!.dispatch(command,input);
         else if(command.startsWith('scheduler.'))output=scheduler!.dispatch(command,input);
@@ -273,6 +278,7 @@ export async function serve(home: string): Promise<Engine> {
     git=new GitDelivery(domain,project,scheduler.reservations,home);
     external=new ExternalIntegration(domain,project,scheduler);
     plans=new PlanWorkflow(domain,project,scheduler);
+    requests=new WorkRequests(domain,scheduler);
     mcp=new TaskMcp(scheduler,external);
     supervisor=new ProcessSupervisor(store.db);
     runner=new ClaudeHostRunner(supervisor,project,mcp,{dataHome:home,mcpUrl:'http://127.0.0.1:'+address.port+'/mcp'});

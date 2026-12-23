@@ -73,9 +73,10 @@ export class TaskMcp{
       project:{id:project.id,name:project.name,repositories:project.repositories,services:project.services,language:project.language},
       profiles:project.profiles.filter(x=>x.enabled).map(({id,name,role,description})=>({id,name,role,description})),
       decisions:d.execute('decision.list',{workflowId:a.workflowId}),
+      conversation:d.execute('conversation.list',{workflowId:a.workflowId}),
       submissions:task?d.execute('submission.list',{taskId:task.id}):[],
       issues:this.scheduler.issues().filter(i=>i.attemptId===a.id),
-      reports:task?this.scheduler.reports().filter(r=>r.taskId===task.id):this.scheduler.reports(a.id)};
+      reports:task?this.scheduler.reports().filter(r=>r.taskId===task.id):this.scheduler.reports().filter(r=>r.workflowId===a.workflowId)};
    }
    case 'declare_intent':return this.scheduler.declareIntent(a,p);
    case 'request_assistance':return this.scheduler.requestAssistance(a,p);

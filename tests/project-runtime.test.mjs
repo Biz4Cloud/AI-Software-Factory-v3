@@ -65,6 +65,15 @@ test('runtime applies project commands, protects active scope and persists confi
     await command('workflow.cancel', { id: 'plan', reason: 'Test lifecycle complete' });
     const revisedApp = [{ ...repositories[0], baseline: 'app-revised' }, revisedOther[1]];
     assert.equal((await command('project.configure', { repositories: revisedApp })).repositories[0].baseline, 'app-revised');
+    const request=await command('request.create',{id:'request',title:'Investigate fixture',description:'Inspect source only'});
+    assert.equal(request.workflow.status,'DRAFT');
+    await command('request.discuss',{id:'request',content:'No index change',rejectedAlternatives:['index']});
+    await assert.rejects(command('workflow.approve',{id:'request'}),error=>/request.authorize/.test(JSON.parse(error.stdout).error.message));
+    const findings=await command('request.close',{id:'request',findings:'No change requested'});
+    assert.equal(findings.workflow.status,'COMPLETED');assert.equal(findings.tasks.length,0);
+    await command('request.create',{id:'direct',title:'Known correction',description:'Explicit direct correction'});
+    const authorizedRequest=await command('request.authorize',{id:'direct',start:false,proposal:{solution:'Change app',expectedOutcome:'Build passes',tasks:[{id:'direct-work',title:'Change app',description:'Change app source',scope:{writes:[{repoId:'app',path:'src'}]},deliverables:['Source'],acceptanceCriteria:[{id:'AC',description:'Build passes'}],executionMode:'DIRECT',primaryAgent:profile.id}]}});
+    assert.equal(authorizedRequest.workflow.status,'APPROVED');assert.equal(authorizedRequest.tasks.length,1);assert.equal(authorizedRequest.tasks[0].approved,true);
   } finally {
     await run('runtime', 'stop').catch(() => {});
     await rm(root, { recursive: true, force: true });
