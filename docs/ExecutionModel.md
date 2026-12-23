@@ -1,6 +1,6 @@
 # AI Software Factory — Execution Model
 
-**Status:** Proposed for owner review. Governed by the approved [Manifesto](Manifesto.md), [Architecture](Architecture.md) and [Task Model](TaskModel.md).
+**Status:** Approved execution model baseline for v0.3. Changes to approved execution decisions require an explicit owner decision. Governed by the approved [Manifesto](Manifesto.md), [Architecture](Architecture.md) and [Task Model](TaskModel.md).
 
 ## 1. Runtime and project configuration
 
