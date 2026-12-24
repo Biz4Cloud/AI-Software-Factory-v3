@@ -78,7 +78,7 @@ function duration(from,to){
 const reasons=x=>(x??[]).map(r=>esc(r.code.replaceAll('_',' ')+(r.detail?' — '+r.detail:''))).join('<br>')||'—';
 /** Tone, icon and wording of every state the engine reports; the word is never replaced by the colour. */
 const states={
- DRAFT:['queue','dash'],PENDING:['queue','clock'],QUEUED:['queue','clock'],WAITING:['queue','clock'],STOPPED:['queue','dash'],CANCELLED:['queue','cross'],'NOT RUN':['queue','dash'],NO_CHANGES:['queue','dash','No changes'],
+ DRAFT:['queue','dash'],PENDING:['queue','clock'],QUEUED:['queue','clock'],WAITING:['queue','clock'],STOPPED:['queue','dash'],CANCELLED:['queue','cross'],'NOT RUN':['queue','dash'],NOT_RUN:['queue','dash'],NO_CHANGES:['queue','dash','No changes'],
  APPROVED:['teal','check'],READY:['teal','play'],
  RUNNING:['build','play'],ACTIVE:['build','play'],IN_PROGRESS:['build','play','In progress'],RECOVERING:['build','clock'],STOPPING:['build','clock'],
  IN_REVIEW:['review','eye','In review'],PAUSED:['wait','clock'],

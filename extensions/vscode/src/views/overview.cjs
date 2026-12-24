@@ -1,30 +1,59 @@
-const {esc,section,table,button,command,duration,reasons,tag,details,json,heading}=require('../core.cjs');
-async function render(ctx){
- const runtime=ctx.state.runtime;
- const control='<div class="actions">'+button('Start runtime',{action:'runtime',command:'runtime start'},{disabled:runtime.state==='RUNNING'||runtime.state==='RECOVERING'||runtime.state==='STOPPING'})+button('Stop runtime',{action:'runtime',command:'runtime stop'},{disabled:runtime.state!=='RUNNING',secondary:true})+'</div>';
- const head=heading('Overview','overview')+section('Runtime',tag(runtime.state)+' <span class="muted">Engine '+esc(runtime.version)+' · '+esc(runtime.dataHome)+(runtime.pid?' · PID '+esc(runtime.pid):'')+'</span><p>'+esc(runtime.reason||'')+'</p>'+control);
- if(runtime.state!=='RUNNING')return head+'<p>Start or restore the local runtime to read workflow state. Previous live data is retained if a refresh fails.</p>';
- const [project,workflows,schedule,attempts,decisions,allTasks,phases]=await Promise.all([
-  ctx.command('project.get'),ctx.command('workflow.list'),ctx.command('scheduler.status'),ctx.command('attempt.list'),ctx.command('decision.list'),ctx.command('task.list'),ctx.command('phase.list')
- ]);
- const active=workflows.find(w=>w.status==='ACTIVE')||workflows.find(w=>w.status==='PAUSED');
- const tasks=active?allTasks.filter(t=>t.workflowId===active.id&&t.approved):[];
- const top=tasks.filter(t=>!t.parentId),children=tasks.filter(t=>t.parentId),a=attempts.filter(a=>a.status==='RUNNING');
- const workers=a.filter(a=>!['planning','coordination'].includes(a.kind));
- const pending=decisions.filter(d=>d.status==='PENDING');
- ctx.state.navSummary={project:project.name,active:active?.title,progress:top.filter(t=>t.status==='COMPLETED').length+'/'+top.length,workers:workers.length+'/'+project.execution.capacity,decisions:pending.length};
- const progress=(label,ts)=>'<div class="metric"><span>'+esc(label)+'</span><strong>'+ts.filter(t=>t.status==='COMPLETED').length+' / '+ts.length+'</strong><progress value="'+ts.filter(t=>t.status==='COMPLETED').length+'" max="'+Math.max(1,ts.length)+'"></progress></div>';
- const authorizedPhaseIds=new Set(top.map(t=>t.phaseId).filter(Boolean));
- const progressPhases=phases.filter(p=>authorizedPhaseIds.has(p.id)).map(p=>({...p,status:p.completedAt?'COMPLETED':'PENDING'}));
- const activity=active?section(active.title+' · '+active.type,tag(active.status)+' <span class="muted">Elapsed '+duration(active.startedAt,active.completedAt)+'</span><div class="metrics">'+progress('Phases',progressPhases)+progress('Tasks',top)+progress('Subtasks',children)+'</div><div class="actions">'+(active.status==='ACTIVE'?command('Pause workflow','workflow.pause',{id:active.id}):command('Resume workflow','workflow.resume',{id:active.id}))+button('Open workflow',{action:'navigate',view:active.type==='PLAN'?'plan':'requests',planId:active.id,requestId:active.id})+'</div>'):section('Workflow','<p>No active or paused workflow.</p><div class="actions">'+button('Open Task Plan',{action:'navigate',view:'plan'})+button('New Work Request',{action:'navigate',view:'requests'})+'</div>');
- const blocking=schedule.tasks.filter(s=>tasks.some(t=>t.id===s.id)&&['BLOCKED','WAITING'].includes(s.state));
- const event=active?(await ctx.command('event.list',{workflowId:active.id})).at(-1):null;
- return head+'<h2>'+esc(project.name)+'</h2><div class="metrics"><div class="metric"><span>Worker slots</span><strong>'+esc(ctx.state.navSummary.workers)+'</strong></div><div class="metric"><span>Host planning/coordinator</span><strong>'+(a.length-workers.length)+'</strong></div><div class="metric"><span>Owner decisions</span><strong>'+pending.length+'</strong></div></div>'+activity+
- (pending.length?section('Needs your decision',pending.map(d=>'<p>'+esc(d.question)+' · Waiting '+duration(d.createdAt)+'</p>').join('')+button('Open decisions',{action:'navigate',view:'decisions'})):'')+
- section('Running attempts',a.length?table(['Task','Agent','Kind','Elapsed'],a.map(x=>[esc(x.taskId||'—'),esc(x.profileId),esc(x.kind),duration(x.startedAt)])):'No active attempts')+
- (blocking.length?section('Waiting or blocked',table(['Task','Status','Reason'],blocking.map(x=>[button(x.id,{action:'navigate',view:'task',taskId:x.id}),tag(x.state),reasons(x.reasons)]))):'')+
- (event?'<p class="muted">Last event: '+esc(event.name)+' · '+esc(event.createdAt)+'</p>':'')+
- details('Diagnostics',json({runtime,queued:schedule.attempts,issues:schedule.issues,reservations:schedule.reservations})+'<div class="actions">'+button('Probe Claude',{action:'probe',command:'session.probe'})+button('Probe worker',{action:'probe',command:'session.workerProbe'})+'</div>'+ (ctx.state.probe?json(ctx.state.probe):''));
+const {esc,icon,duration,tag,details,json,heading}=require('../core.cjs');
+const {act,run,press,card,banner,page,muted,note,facts,mono,open,reasons}=require('../ui/parts.cjs');
+const words=require('../ui/words.cjs');
+const {startable}=require('./navigation.cjs');
+const LIMIT=6;
+
+function runtimeCard(ctx,o){
+ const r=ctx.state.runtime,ready=c=>!c?muted('Not checked yet'):c.available?'Ready':'<span class="on-block">Not ready'+(c.reason?': '+esc(c.reason):'')+'</span>';
+ const stop=r.state==='RUNNING'?act('Stop runtime',{action:'runtime',command:'runtime stop'},{kind:'danger',icon:'stop'}):act('Start runtime',{action:'runtime',command:'runtime start'},{kind:'primary',icon:'play',disabled:!startable(r.state)});
+ return card('Runtime',(r.reason?'<p>'+esc(r.reason)+'</p>':'')+facts([['Engine',esc(r.version||'Unknown')],['Data home',mono(r.dataHome||'')],...(r.pid?[['Process',esc(r.pid)]]:[]),...(o?[['Claude',ready(o.readiness.claude)],['Docker worker',ready(o.readiness.worker)]]:[])])+
+  '<div class="actions">'+(o?act('Check again',{action:'probe'})+act(ctx.state.diagnostics?'Hide engine details':'Engine details',{action:'diagnostics'}):'')+stop+'</div>'+(ctx.state.diagnosticsData&&ctx.state.diagnostics&&o?details('Queue, coordinator issues and reservations',json(ctx.state.diagnosticsData)):''),{right:tag(r.state)});
 }
-async function handle(ctx,m){if(m.action!=='probe')return false;if(!['session.probe','session.workerProbe'].includes(m.command))throw Error('Invalid probe');ctx.state.probe={command:m.command,checkedAt:new Date().toISOString(),result:await ctx.command(m.command,{})};return true;}
+function line(o){
+ const titles=new Map(o.tasks.map(t=>[t.id,t.title])),asked=new Set(o.decisions.map(d=>d.taskId));
+ const top=o.tasks.filter(t=>t.approved&&!t.parentId&&t.status!=='CANCELLED');
+ const stations={queue:['Queued',[]],build:['Building',[]],review:['In review',[]],done:['Delivered',[]]};
+ for(const t of top)stations[t.status==='COMPLETED'?'done':t.status==='IN_REVIEW'?'review':t.status==='IN_PROGRESS'||t.state==='RUNNING'?'build':'queue'][1].push(t);
+ const tile=(t,station)=>{
+  const agent=o.running.find(a=>a.taskId===t.id),kids=o.tasks.filter(k=>k.parentId===t.id&&k.status!=='CANCELLED');
+  const waits=asked.has(t.id),blocked=!agent&&t.state==='BLOCKED'&&!waits;
+  const tone=waits?'wait':blocked?'block':station;
+  const text=waits?'Waiting for your answer':station==='done'?(t.commits.length?'Commit '+t.commits.map(c=>c.commit.slice(0,7)).join(', '):'Took '+duration(t.startedAt,t.completedAt)):agent?agent.profileName+', '+duration(agent.startedAt):words.reason(t.reasons[0]||{code:t.status},titles);
+  return press('<strong>'+icon({queue:'clock',build:'play',review:'eye',done:'check',wait:'hand',block:'cross'}[tone],15)+'<span>'+esc(t.title)+'</span></strong><span>'+esc(text)+'</span>'+(kids.length?'<span>'+kids.filter(k=>k.status==='COMPLETED').length+' of '+kids.length+' subtasks</span>':''),open('task',{taskId:t.id}),'work '+tone);
+ };
+ const later=o.tasks.filter(t=>!t.approved&&!t.parentId&&t.status!=='CANCELLED').length,phases=o.phases.length>1?', '+o.phases.filter(p=>p.completedAt).length+' of '+o.phases.length+' phases':'';
+ const plan=open(o.workflow.type==='PLAN'?'plan':'requests',{planId:o.workflow.id,requestId:o.workflow.id});
+ return card('Production line',top.length?'<div class="line">'+Object.entries(stations).map(([k,[name,list]])=>{
+  // The newest results are the interesting ones at the end of the line.
+  const shown=k==='done'?[...list].sort((a,b)=>(b.completedAt||'').localeCompare(a.completedAt||'')).slice(0,LIMIT):list.slice(0,LIMIT);
+  return '<div class="station" data-key="'+k+'"><div class="title '+'on-'+k+'"><b class="'+k+'">'+list.length+'</b><h3>'+name+'</h3><i></i></div>'+shown.map(t=>tile(t,k)).join('')+(list.length>LIMIT?act((list.length-LIMIT)+' more',plan,{kind:'ghost'}):'')+'</div>';
+ }).join('')+'</div>':note('No approved tasks yet.'),{right:muted(o.workflow.progress.completed+' of '+o.workflow.progress.total+' tasks delivered'+phases)})+
+  (later?'<p class="muted">'+later+(later===1?' task is':' tasks are')+' not approved yet and will not run. '+act('Review the scope',plan,{kind:'link'})+'</p>':'');
+}
+async function render(ctx){
+ const {runtime,overview:o}=ctx.state;
+ if(runtime.state!=='RUNNING'||!o)return page(heading('Overview','overview'),'',banner('queue','dash',{STOPPED:'The runtime is stopped',RECOVERING:'The runtime is starting',STOPPING:'The runtime is stopping'}[runtime.state]||'The runtime does not answer','<p>Work, decisions and reports appear here while it runs.</p>')+runtimeCard(ctx));
+ const w=o.workflow,at=w&&open(w.type==='PLAN'?'plan':'requests',{planId:w.id,requestId:w.id});
+ if(ctx.state.diagnostics){const s=await ctx.command('scheduler.status');ctx.state.diagnosticsData={queued:s.attempts,issues:s.issues,reservations:s.reservations,hostSessions:o.hostSessions};}
+ const phrase={DRAFT:'is waiting for your approval',APPROVED:'is approved and can start',ACTIVE:'running for '+duration(w?.startedAt),PAUSED:'is paused',COMPLETED:'completed in '+duration(w?.startedAt,w?.completedAt)};
+ const actions=!w?'':(w.status==='ACTIVE'?run('Pause work','workflow.pause',{id:w.id},{icon:'pause'}):w.status==='PAUSED'?run('Resume work','workflow.resume',{id:w.id},{icon:'play'}):'')+act(w.type==='PLAN'?'Open plan':'Open request',at,{kind:'primary'});
+ let html='';
+ for(const d of o.decisions.slice(0,3))html+=banner('wait','hand',d.question,'<p>'+(d.taskTitle?esc(d.taskTitle)+' has been waiting for ':'Waiting for ')+duration(d.createdAt)+'.</p>',act('Answer now',open('decisions'),{kind:'answer'}),d.id);
+ if(o.decisions.length>3)html+='<p>'+act((o.decisions.length-3)+' more questions',open('decisions'),{kind:'link'})+'</p>';
+ const titles=new Map(o.tasks.map(t=>[t.id,t.title]));
+ for(const t of o.tasks.filter(t=>t.approved&&t.state==='BLOCKED'&&!o.decisions.some(d=>d.taskId===t.id)).slice(0,3))html+=banner('block','cross',t.title+' cannot continue','<p>'+reasons(t.reasons,titles)+'</p>',act('Open task',open('task',{taskId:t.id})),'blocked '+t.id);
+ if(w)html+=line(o);
+ else html+=card('Nothing is planned yet',note('Import a task plan, or describe a problem to investigate.')+'<div class="actions">'+act('Open Task Plan',open('plan'),{kind:'primary'})+act('New work request',open('requests'))+'</div>');
+ html+='<div class="pair">'+card('Agents working now',o.running.length?o.running.map(a=>{
+  const tone=a.kind==='verification'?'review':'build';
+  return '<div class="agent" data-key="'+esc(a.attemptId)+'"><span class="tile small '+tone+'">'+icon(tone==='review'?'eye':'play',17)+'</span><div class="grow"><strong>'+esc(a.taskTitle||words.kind(a.kind))+'</strong><div class="muted">'+esc([a.profileName,a.model].filter(Boolean).join(', '))+'</div>'+(a.lastMessage?'<div>'+esc(a.lastMessage)+'</div>':'')+'</div><span class="mono">'+duration(a.startedAt)+'</span>'+act('Open log',open('agents',{attemptId:a.attemptId}))+'</div>';
+ }).join(''):note(w?.status==='PAUSED'?'Work is paused. Resume it to let agents continue.':'No agent is running.'),{right:muted(o.slots.used+' of '+o.slots.capacity+' slots'+(o.hostSessions?', '+o.hostSessions+' planning or coordinating':''))})+runtimeCard(ctx,o)+'</div>';
+ return page(heading('Overview','overview',w?esc(w.title)+(w.status==='ACTIVE'||w.status==='COMPLETED'?', ':' ')+phrase[w.status]:esc(o.project.name)),actions,html);
+}
+async function handle(ctx,m){
+ if(m.action==='diagnostics'){ctx.state.diagnostics=!ctx.state.diagnostics;return true;}
+ if(m.action!=='probe')return false;
+ await Promise.all([ctx.command('session.probe',{}),ctx.command('session.workerProbe',{})]);return true;
+}
 module.exports={render,handle};

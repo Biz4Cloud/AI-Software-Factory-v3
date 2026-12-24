@@ -99,7 +99,7 @@ async function profilesEditor(ctx,config){
 async function render(ctx){
  const config=await ctx.command('project.get');
  const validation=await ctx.command('project.validate');
- const names=['Project','Services','Agent Profiles','Execution'];
+ const names=['Project','Services','Agent profiles','Execution'];
  const active=names.includes(ctx.state.settingsTab)?ctx.state.settingsTab:'Project';
  ctx.state.settingsTab=active;
  let html=heading('Settings','settings',esc(config.name))+tabs('Settings',names.map(t=>[t,{action:'settingsTab',id:t}]),active);
@@ -112,7 +112,7 @@ async function render(ctx){
  }
  if(active==='Project')html+=await repoEditor(ctx,config);
  else if(active==='Services')html+=await serviceEditor(ctx,config);
- else if(active==='Agent Profiles')html+=await profilesEditor(ctx,config);
+ else if(active==='Agent profiles')html+=await profilesEditor(ctx,config);
  else html+=executionEditor(config);
  return html;
 }

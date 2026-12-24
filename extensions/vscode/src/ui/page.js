@@ -65,7 +65,7 @@ function update(next,body){
  resetFields();restoreSections();
  if(same)refocus(focus);else scrollTo(0,scrolls[view]||0);
 }
-function markNavigation(id){for(const b of document.querySelectorAll('nav button'))if(b.dataset.view===id)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}
+const status=text=>{const n=byId('refresh');if(n&&text!==undefined)n.textContent=text;};
 
 document.addEventListener('toggle',e=>{
  if(view===null||e.target.tagName!=='DETAILS')return;
@@ -77,11 +77,17 @@ document.addEventListener('toggle',e=>{
 document.addEventListener('scroll',()=>{if(view!==null)scrolls[view]=scrollY;},{passive:true});
 document.addEventListener('click',e=>{
  const add=e.target.closest('button[data-row-add]'),remove=e.target.closest('button[data-row-remove]');
- if(add){const group=add.closest('[data-rows]');group.querySelector('[data-row-list]').append(group.querySelector('template').content.cloneNode(true));tell({action:'dirty'});return;}
- if(remove){remove.closest('[data-row]').remove();tell({action:'dirty'});return;}
+ if(add){const group=add.closest('[data-rows]');group.querySelector('[data-row-list]').append(group.querySelector('template').content.cloneNode(true));edited(add.closest('form'));return;}
+ if(remove){const form=remove.closest('form');remove.closest('[data-row]').remove();edited(form);return;}
  const b=e.target.closest('button[data-message]');if(b&&!b.disabled)tell(JSON.parse(b.dataset.message));
 });
-for(const type of ['input','change'])document.addEventListener(type,e=>{if(e.target.closest('form'))tell({action:'dirty'});});
+const edited=form=>{form.dataset.dirty='';tell({action:'dirty'});};
+for(const type of ['input','change'])document.addEventListener(type,e=>{const form=e.target.closest('form');if(form)edited(form);});
+// A choice outside a form opens what was chosen: its value is added to the message under the given name.
+document.addEventListener('change',e=>{
+ const s=e.target;if(!s.matches('select[data-pick]'))return;
+ const message={...JSON.parse(s.dataset.message),[s.dataset.pick]:s.value};resetFields();tell(message);
+});
 document.addEventListener('submit',e=>{
  const form=e.target.closest('form[data-message]');if(!form)return;e.preventDefault();
  try{
@@ -92,32 +98,34 @@ document.addEventListener('submit',e=>{
    if(input.type==='checkbox'){
     if(kind==='list'){if(!values[name])values[name]=[];if(input.checked)values[name].push(input.value);}
     else values[name]=input.checked;
-   }else if(kind==='json')values[name]=JSON.parse(input.value);
+   }else if(input.type==='radio'){if(input.checked)values[name]=input.value;}
+   else if(kind==='json')values[name]=JSON.parse(input.value);
    else if(kind==='lines')values[name]=input.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
    else values[name]=input.value;
   }
   for(const group of form.querySelectorAll('[data-rows]')){
    values[group.dataset.rows]=[...group.querySelectorAll('[data-row-list] [data-row]')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-member]')].map(input=>[input.dataset.member,input.value])));
   }
-  tell({...JSON.parse(form.dataset.message),values});
+  const others=[...document.querySelectorAll('form[data-dirty]')].some(f=>f!==form);
+  tell({...JSON.parse(form.dataset.message),values,...(others?{others}:{})});
  }catch(error){show('Invalid field: '+error.message,true);}
 });
 window.addEventListener('message',({data:m})=>{
  if(m.type==='notice')show(m.text,m.error);
- if(m.type==='refresh')byId('refresh').textContent=m.text;
+ if(m.type==='refresh')status(m.text);
  if(m.type==='busy'){
   // An inert element loses the focus; give it back when the command has finished.
   if(m.busy)held=document.activeElement;
   main.inert=m.busy;byId('busy').textContent=m.busy?'Working…':'';
   if(!m.busy){if(document.activeElement===document.body)refocus(held);held=null;}
  }
- if(m.type==='clean')dirty=false;
+ if(m.type==='clean'){dirty=false;for(const f of document.querySelectorAll('form[data-dirty]'))delete f.dataset.dirty;}
  if(m.type==='memory')memory=m.memory;
  if(m.type==='loading'){
-  dirty=false;view=null;markNavigation(m.nav);
+  dirty=false;view=null;
   const p=document.createElement('p');p.className='muted';p.textContent=m.text;main.replaceChildren(p);main.classList.add('loading');
  }
  // An edit made while an automatic refresh was being read must not be overwritten.
- if(m.type==='body'&&!(m.auto&&dirty)){dirty=false;markNavigation(m.nav);update(m.view,m.body);byId('refresh').textContent=m.text;}
+ if(m.type==='body'&&!(m.auto&&dirty)){dirty=false;update(m.view,m.body);status(m.text);}
 });
 tell({action:'ready'});

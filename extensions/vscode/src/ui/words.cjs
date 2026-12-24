@@ -1,0 +1,22 @@
+/** Plain wording for the engine's codes. An unknown code is shown as it is, never hidden. */
+const reasons={
+ COMPLETED:'Delivered',CANCELLED:'Cancelled',
+ APPROVAL_REQUIRED:'Not approved yet',PARENT_APPROVAL_REQUIRED:'Its parent task is not approved yet',PARENT_TERMINAL:'Its parent task has ended',DECOMPOSED_PARENT:'Waits for its subtasks',
+ OWNER_DECISION:'Waiting for your answer',SEMANTIC_ISSUE:'The coordinator is resolving a question',COORDINATOR_BUSY:'Waits for the coordinator',
+ DEPENDENCY:'Starts after',CAPACITY:'Waits for a free worker slot',RESOURCE_CONFLICT:'Waits for files another run is using',EXTERNAL_WAIT:'Waits for an external job',
+ IMPLEMENTATION_QUEUED:'Queued',AWAITING_VERIFICATION:'Waits for the review',VERIFICATION_INCOMPLETE:'Acceptance evidence is not complete',CONTINUATION_REQUIRED:'Needs another run',
+ CLAUDE_NOT_AVAILABLE:'Claude Code is not ready',DOCKER_RUNNER_NOT_AVAILABLE:'The Docker worker is not ready',PROJECT_REPOSITORY_REQUIRED:'No project repository is configured',
+ HOST_WORK_NOT_AUTHORIZED:'Needs your permission to work outside the container',PROFILE_UNAVAILABLE:'Its agent profile is not available',PROFILE_ROLE_MISMATCH:'Its agent profile has the wrong role',
+ OTHER_WORKFLOW_ACTIVE:'Another workflow is running',OTHER_WORKFLOW_UNSETTLED:'Another workflow still has a run in progress',WORKFLOW_NOT_ACTIVE:'The workflow is not running'
+};
+/** Codes whose detail is an internal id or repeats the text. */
+const silent=new Set(['OWNER_DECISION','SEMANTIC_ISSUE','IMPLEMENTATION_QUEUED','RESOURCE_CONFLICT','WORKFLOW_NOT_ACTIVE','PARENT_TERMINAL']);
+const plain=s=>{const t=String(s??'').replaceAll('_',' ').toLowerCase();return t.charAt(0).toUpperCase()+t.slice(1);};
+const reason=(r,titles)=>{
+ const text=reasons[r.code]||plain(r.code);
+ if(r.code==='DEPENDENCY')return text+' '+(titles?.get(r.detail)||r.detail);
+ return r.detail&&!silent.has(r.code)?text+': '+(typeof r.detail==='string'?r.detail:JSON.stringify(r.detail)):text;
+};
+const kinds={planning:'Planning',investigation:'Investigation',coordination:'Coordination',implementation:'Implementation',assistance:'Assistance',verification:'Review'};
+const kind=k=>kinds[k]||plain(k);
+module.exports={plain,reason,kind};
