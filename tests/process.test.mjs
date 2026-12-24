@@ -44,3 +44,23 @@ test('ps output of a POSIX host is parsed into pid, group, start and state',()=>
  assert.deepEqual(rows.map(r=>[r.pid,r.group,r.state]),[[101,101,'Ss'],[102,101,'S+']]);
  assert.equal(rows[0].start,'Thu Dec 24 04:00:01 2026');
 });
+test('a failed process-control check is retried, not kept',{skip:process.platform==='win32'?false:'Windows inspection only'},async()=>{
+ const fresh=await import('../dist/runtime/process-control.js?retry');
+ const key=Object.keys(process.env).find(k=>k.toUpperCase()==='SYSTEMROOT'),root=process.env[key];
+ try{process.env[key]='C:\\factory-missing';assert.equal((await fresh.processControlCapability()).available,false);}finally{process.env[key]=root;}
+ assert.equal((await fresh.processControlCapability()).available,true);
+});
+test('a contained session passes input, arguments and exit code, and leaves no background process',{skip},async()=>{
+ const db=new DatabaseSync(':memory:'),supervisor=new ProcessSupervisor(db),args=['a b','q"x','tail\\\\','','{"k":"ş"}'];
+ try{
+  // The middle process exits at once, so the background process loses its parent link. A detached POSIX process would leave the group by design.
+  const middle="const c=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',detached:process.platform==='win32'});c.unref();console.log(c.pid)";
+  const code="const input=require('node:fs').readFileSync(0,'utf8');const pid=require('node:child_process').execFileSync(process.execPath,['-e',"+JSON.stringify(middle)+"],{encoding:'utf8'}).trim();console.log(JSON.stringify({input,pid:Number(pid),args:process.argv.slice(1),leaked:Object.keys(process.env).filter(k=>k.startsWith('FACTORY_JOB'))}));setTimeout(()=>process.exit(3),500)";
+  let seen;
+  const child=await supervisor.launch({contain:true,attemptId:'contained',executable:process.execPath,args:['-e',code,'--',...args],cwd:process.cwd(),deadlineMs:20000,input:'girdi ş',onLine:(s,l)=>{if(s==='stdout')seen=JSON.parse(l);}});
+  const result=await child.completion;
+  assert.equal(result.settled,true);assert.equal(result.code,3);
+  assert.equal(seen.input,'girdi ş');assert.deepEqual(seen.args,args);assert.deepEqual(seen.leaked,[]);
+  assert(seen.pid>0);assert.equal(await control.identity(seen.pid),undefined);
+ }finally{db.close();}
+});

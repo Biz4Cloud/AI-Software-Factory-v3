@@ -6,7 +6,11 @@ import {ProjectConfigStore} from '../dist/project/config.js';
 import {Scheduler} from '../dist/engine/scheduler.js';
 import {TaskMcp} from '../dist/mcp/task.js';
 import {ProcessSupervisor} from '../dist/runtime/process.js';
-import {DockerWorkerRunner,workerLayout,assistanceYields,isLocalEndpoint,routeCandidates,isFactoryMcpRejection} from '../dist/runtime/docker.js';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,rmSync,utimesSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {writeWorkerGitConfig,DockerWorkerRunner,workerLayout,assistanceYields,isLocalEndpoint,routeCandidates,isFactoryMcpRejection} from '../dist/runtime/docker.js';
 
 test('worker layout maps multiple repositories, references never writable and nonwriting contexts read-only',()=>{
  const config={repositories:[{id:'main',path:'/project/main',kind:'project',baseline:'a'},{id:'template',path:'/references/template',kind:'reference',baseline:'b'}]};
@@ -68,4 +72,18 @@ test('only a local daemon endpoint and the Factory MCP rejection select a worker
  assert.deepEqual([bridge.route,bridge.url],['bridge','http://host.docker.internal:4100/mcp']);
  assert(isFactoryMcpRejection(401,'{"error":{"message":"Invalid or expired attempt credential"}}'));
  assert(!isFactoryMcpRejection(401,'proxy login required'));assert(!isFactoryMcpRejection(200,'Invalid or expired attempt credential'));
+});
+test('worker line-ending default yields to the repository setting',async()=>{
+ const home=mkdtempSync(join(tmpdir(),'factory-git-')),repo=join(home,'repo');
+ try{
+  await writeWorkerGitConfig(home,'false');await writeWorkerGitConfig(home,'true'); // a resumed session keeps its file
+  const env={...process.env,HOME:home};delete env.GIT_CONFIG_GLOBAL;delete env.XDG_CONFIG_HOME;
+  const git=(...args)=>execFileSync('git',args,{cwd:repo,env,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();
+  execFileSync('git',['init','-q',repo],{env});
+  assert.equal(git('config','--get','core.autocrlf'),'false');
+  git('config','core.autocrlf','true');writeFileSync(join(repo,'f.txt'),'a\r\nb\r\n');git('add','f.txt');
+  git('-c','user.name=t','-c','user.email=t@example.invalid','commit','-qm','x');
+  utimesSync(join(repo,'f.txt'),new Date(0),new Date(0)); // force a content comparison
+  assert.equal(git('status','--porcelain'),'');
+ }finally{rmSync(home,{recursive:true,force:true});}
 });

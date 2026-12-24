@@ -1,9 +1,9 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {mkdtemp,writeFile,rm}=require('node:fs/promises');
+const {mkdir,mkdtemp,writeFile,rm}=require('node:fs/promises');
 const {join}=require('node:path');
 const {tmpdir}=require('node:os');
-const {Client,esc,button}=require('../src/core.cjs');
+const {Client,resolveCli,esc,button}=require('../src/core.cjs');
 const {makePatch,render}=require('../src/views/task.cjs');
 
 test('structured CLI client uses node + argv and temporary JSON file; no shell parsing',async()=>{
@@ -29,4 +29,12 @@ test('task definition form has all fields, keeps identity read-only and escapes 
  assert(!Object.hasOwn(makePatch(task),'id'));
  assert.equal(esc('<"&'), '&lt;&quot;&amp;');
  assert(!button('A',{value:'"><script>'}).includes('<script>'));
+});
+test('an absolute path to the Windows npm shim resolves to the engine entry point',{skip:process.platform==='win32'?false:'Windows shim only'},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'factory npm '));
+ try{
+  const dist=join(dir,'node_modules','ai-software-factory','dist','cli'),entry=join(dist,'main.js');
+  await mkdir(dist,{recursive:true});await writeFile(entry,'');await writeFile(join(dir,'factory.cmd'),'');
+  for(const cli of ['factory.cmd','factory'])assert.equal(resolveCli(join(dir,cli)).cli,entry);
+ }finally{await rm(dir,{recursive:true,force:true});}
 });

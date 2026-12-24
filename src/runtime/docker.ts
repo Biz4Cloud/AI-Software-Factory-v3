@@ -27,6 +27,18 @@ export function routeCandidates(mcpUrl:string):{route:WorkerRoute;url:string;net
 }
 /** The unauthenticated answer of the Factory MCP endpoint; any other listener or proxy page is not accepted. */
 export const isFactoryMcpRejection=(status:number,body:string)=>status===401&&/Invalid or expired attempt credential/.test(body);
+/** Host-wide (global, then system) line-ending setting; repository-local settings travel with the mounted repository. */
+async function hostAutocrlf():Promise<string|undefined>{
+ for(const scope of ['--global','--system']){
+  const value=await exec('git',['config',scope,'--includes','--get','core.autocrlf'],{timeout:5000,encoding:'utf8',windowsHide:true}).then(r=>r.stdout.trim().toLowerCase(),()=>'');
+  if(['true','input','false'].includes(value))return value;
+ }
+ return undefined;
+}
+/** Written as the worker's global Git configuration (HOME), so a repository's own setting keeps precedence. A resumed session keeps its file. */
+export async function writeWorkerGitConfig(home:string,autocrlf:string){
+ await writeFile(join(home,'.gitconfig'),'[core]\n\tautocrlf = '+autocrlf+'\n',{mode:0o600,flag:'wx'}).catch(e=>{if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;});
+}
 export interface DockerLaunchOptions{resume?:string;context?:unknown;credentials?:Record<string,string>;}
 export interface WorkerMount{source:string;target:string;readOnly:boolean;}
 export interface WorkerLayout{repositories:{id:string;path:string;kind:string;baseline:string}[];mounts:WorkerMount[];cwd:string;}
@@ -111,8 +123,8 @@ export class DockerWorkerRunner {
    // The daemon owner is the host user only on a native Linux engine; Desktop engines map file ownership themselves.
    const passUser=process.getuid!==undefined&&process.platform==='linux'&&!/docker desktop/i.test(await this.docker(['info','--format','{{.OperatingSystem}}'],endpoint));
    // Bind-mounted working copies keep the host's line-ending conversion; the container's git must see the same view.
-   const autocrlf=await exec('git',['config','--get','core.autocrlf'],{timeout:5000,encoding:'utf8',windowsHide:true}).then(r=>r.stdout.trim(),()=>'');
-   return {available:true,version,image,imageId,endpoint,route:route.route,mcpUrl:route.url,passUser,autocrlf:['true','input','false'].includes(autocrlf)?autocrlf:undefined};
+   const autocrlf=await hostAutocrlf();
+   return {available:true,version,image,imageId,endpoint,route:route.route,mcpUrl:route.url,passUser,autocrlf};
   }catch(e){return {available:false,version,image,endpoint,reason:(e as NodeJS.ErrnoException).code==='ENOENT'?'Docker executable not found on PATH':'Local Docker capability probe failed'};}
  }
  /** One-off container from the worker image asks the engine's own /mcp endpoint; only the Factory rejection proves the route. */
@@ -199,8 +211,8 @@ export class DockerWorkerRunner {
    // Native Linux: host source mounts use the owner's ordinary UID/GID; no recursive chown or privileged execution.
    if(cap.passUser){const uid=process.getuid?.(),gid=process.getgid?.();if(uid===undefined||gid===undefined)throw Error('Worker host identity unavailable');args.push('--user',uid+':'+gid);}
    for(const m of mounts)args.push('--mount',bind(m));
-   const gitEnv=cap.autocrlf?['GIT_CONFIG_COUNT=1','GIT_CONFIG_KEY_0=core.autocrlf','GIT_CONFIG_VALUE_0='+cap.autocrlf]:[];
-   for(const v of ['HOME=/factory/state',...gitEnv,'CLAUDE_CONFIG_DIR=/factory/state','XDG_CACHE_HOME=/factory/cache','npm_config_cache=/factory/cache/npm','NUGET_PACKAGES=/factory/cache/nuget','PIP_CACHE_DIR=/factory/cache/pip'])args.push('--env',v);
+   if(cap.autocrlf)await writeWorkerGitConfig(configDir,cap.autocrlf);
+   for(const v of ['HOME=/factory/state','CLAUDE_CONFIG_DIR=/factory/state','XDG_CACHE_HOME=/factory/cache','npm_config_cache=/factory/cache/npm','NUGET_PACKAGES=/factory/cache/nuget','PIP_CACHE_DIR=/factory/cache/pip'])args.push('--env',v);
    const credentials:Record<string,string>={...launch.credentials};
    for(const k of ['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN'])if(process.env[k]&&!credentials[k])credentials[k]=process.env[k]!;
    const reserved=new Set(['HOME','CLAUDE_CONFIG_DIR','XDG_CACHE_HOME','npm_config_cache','NUGET_PACKAGES','PIP_CACHE_DIR','PATH','DOCKER_HOST','DOCKER_CONTEXT']);

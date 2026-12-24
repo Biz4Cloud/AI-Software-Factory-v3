@@ -7,6 +7,7 @@ import type { ProjectConfigStore } from '../project/config.js';
 import type { TaskMcp } from '../mcp/task.js';
 import { ProcessSupervisor,type ManagedProcess } from '../runtime/process.js';
 import { processControlCapability } from '../runtime/process-control.js';
+import { jobAvailable } from '../runtime/windows-job.js';
 import { hostEnvironment,resolveExecutable } from '../runtime/host.js';
 
 const exec=promisify(execFile);
@@ -37,6 +38,7 @@ export class ClaudeHostRunner {
  private async detect():Promise<ClaudeProbe>{
   const control=await processControlCapability();
   if(!control.available)return {available:false,supportsResume:false,reason:control.reason};
+  if(!await jobAvailable())return {available:false,supportsResume:false,reason:'Windows Job Object setup through PowerShell is unavailable or blocked by host policy; background processes of a session could not be stopped reliably'};
   let version:string|undefined;
   try{
    this.resolved=await resolveExecutable(this.executable,['node_modules','@anthropic-ai','claude-code','bin','claude.exe']);
@@ -107,7 +109,7 @@ export class ClaudeHostRunner {
    if(resumeRef)args.push('--resume',resumeRef);
    const env={...hostEnvironment(),...launch.credentials};
    let sawResult=false;
-   const managed=await this.supervisor.launch({attemptId:a.id,executable:this.resolved??this.executable,args,cwd:repo.path,env,input:JSON.stringify(input),deadlineMs,metadata,redact:[token,...Object.values(launch.credentials??{}),...Object.entries(env).filter(([k,v])=>typeof v==='string'&&['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN'].includes(k.toUpperCase())).map(([,v])=>v as string)],validateResult:()=>sawResult?undefined:'Claude Code exited without a final result event',onLine:(stream,line)=>{
+   const managed=await this.supervisor.launch({contain:true,attemptId:a.id,executable:this.resolved??this.executable,args,cwd:repo.path,env,input:JSON.stringify(input),deadlineMs,metadata,redact:[token,...Object.values(launch.credentials??{}),...Object.entries(env).filter(([k,v])=>typeof v==='string'&&['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN'].includes(k.toUpperCase())).map(([,v])=>v as string)],validateResult:()=>sawResult?undefined:'Claude Code exited without a final result event',onLine:(stream,line)=>{
     if(stream!=='stdout')return;
     const event=asObject(JSON.parse(line));
     const sessionRef=typeof event.session_id==='string'?event.session_id:undefined;

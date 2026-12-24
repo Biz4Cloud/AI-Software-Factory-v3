@@ -13,7 +13,7 @@ export interface ProcessControl {
  /** Windows has no group to anchor ownership: members are proven individually, so a vanished leader does not block cleanup. */
  ownedOnly:boolean;
  identity(pid:number):Promise<string|undefined>;
- /** Rejects when the process state cannot be determined; an empty map always means "proven absent". `maxAgeMs` lets periodic snapshots reuse a recent shared process table. */
+ /** Rejects when the process state cannot be determined; an empty map means no owned process was found (on Windows, a descendant whose parent exited before any snapshot cannot be found). `maxAgeMs` lets periodic snapshots reuse a recent shared process table. */
  members(pid:number,known?:Record<string,string>,until?:string,maxAgeMs?:number):Promise<Map<number,string>>;
  signal(pid:number,signal:Signal,members:Map<number,string>):Promise<void>;
 }
@@ -63,7 +63,8 @@ export function parsePs(output:string){
  }
  return rows;
 }
-const psTable=async()=>parsePs((await exec('ps',['-axo','pid=,pgid=,lstart=,stat='],{timeout:10000,maxBuffer:4*1024*1024,encoding:'utf8',env:{...process.env,LC_ALL:'C'}})).stdout);
+// Fixed locale and time zone: `lstart` is part of the persisted identity and must not change with the host's clock settings.
+const psTable=async()=>parsePs((await exec('ps',['-axo','pid=,pgid=,lstart=,stat='],{timeout:10000,maxBuffer:4*1024*1024,encoding:'utf8',env:{...process.env,LC_ALL:'C',TZ:'UTC'}})).stdout);
 const ps:ProcessControl={
  kind:'ps',ownedOnly:false,
  async identity(pid){const row=(await psTable()).find(r=>r.pid===pid&&!r.state.startsWith('Z'));return row?'ps:'+row.start:undefined;},
@@ -148,8 +149,10 @@ async function select():Promise<{control?:ProcessControl;reason?:string}>{
  try{const rows=await psTable();if(rows.some(r=>r.pid===process.pid))return {control:ps};}catch{/* reported below */}
  return {reason:'No supported process ownership mechanism (procfs or ps) is available on this host'};
 }
-/** Real capability check, performed once per engine process. */
-export function processControl(){return selected??=select();}
+/** Real capability check. Only success is kept for the engine process; a failed check runs again on the next request. */
+export function processControl(){
+ return selected??=select().then(result=>{if(!result.control)selected=undefined;return result;});
+}
 export async function processControlCapability():Promise<ProcessControlCapability>{
  const {control,reason}=await processControl();
  return control?{available:true,kind:control.kind}:{available:false,reason};

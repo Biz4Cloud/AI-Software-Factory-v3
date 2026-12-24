@@ -2,7 +2,7 @@ const {execFile}=require('node:child_process');
 const {promisify}=require('node:util');
 const {mkdtemp,writeFile,rm}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
-const {join,dirname}=require('node:path');
+const {join,dirname,basename}=require('node:path');
 const {existsSync}=require('node:fs');
 const exec=promisify(execFile);
 
@@ -10,9 +10,10 @@ const exec=promisify(execFile);
 function resolveCli(cli,nodePath){
  if(process.platform!=='win32'||/\.(?:m?js|cjs)$/i.test(cli))return {cli,nodePath};
  const dirs=cli.includes('\\')||cli.includes('/')?[dirname(cli)]:(process.env.PATH||process.env.Path||'').split(';').filter(Boolean);
+ const name=basename(cli);
  for(const dir of dirs){
   const entry=join(dir,'node_modules','ai-software-factory','dist','cli','main.js');
-  if(existsSync(join(dir,/\.cmd$/i.test(cli)?cli:cli+'.cmd'))||existsSync(join(dir,cli)))if(existsSync(entry))return {cli:entry,nodePath};
+  if(existsSync(join(dir,/\.cmd$/i.test(name)?name:name+'.cmd'))||existsSync(join(dir,name)))if(existsSync(entry))return {cli:entry,nodePath};
  }
  return {cli,nodePath};
 }

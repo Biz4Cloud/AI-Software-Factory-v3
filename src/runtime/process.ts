@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { DatabaseSync } from 'node:sqlite';
 import { processControl, windowsTicks, type ProcessControl } from './process-control.js';
+import { jobLaunch } from './windows-job.js';
 
 export type Outcome='SUCCEEDED'|'FAILED'|'CANCELLED';
 export interface ProcessRecord {
@@ -12,6 +13,8 @@ export interface ProcessResult {attemptId:string;settled:boolean;outcome:Outcome
 export interface ProcessSpec {
  attemptId:string;executable:string;args:string[];cwd:string;env?:NodeJS.ProcessEnv;input?:string;
  deadlineMs:number;metadata?:unknown;redact?:string[];
+ /** Windows only: run inside a kill-on-close Job Object so that no background process survives. POSIX hosts use the process group. */
+ contain?:boolean;
  onLine?:(stream:'stdout'|'stderr',line:string)=>{sessionRef?:string;providerError?:string;meaningful?:boolean}|void;
  validateResult?:()=>string|undefined;
 }
@@ -23,23 +26,25 @@ const control=async()=>{
  return c;
 };
 const tickNow=()=>String(windowsTicks(Date.now()));
-/** Unknown state rejects; an empty map means the owned processes are proven gone. */
+/** Unknown state rejects; an empty map means no process that can be proven owned remains (see ProcessControl.members for the Windows limit). */
 async function owned(c:ProcessControl,r:ProcessRecord,maxAgeMs?:number):Promise<Map<number,string>>{
  if(!r.pid)return new Map();
  if(c.ownedOnly&&!r.tree)throw Error('Process identity was not recorded; ownership cannot be verified');
  return c.members(r.pid,r.tree,r.exitTicks,maxAgeMs);
 }
 async function alive(c:ProcessControl,r:ProcessRecord):Promise<boolean>{return (await owned(c,r)).size>0;}
-/** Verify the recorded leader before the first POSIX signal; Windows members are proven individually by creation time. */
-async function terminate(c:ProcessControl,r:ProcessRecord):Promise<boolean>{
+/** Verify the recorded leader before the first POSIX signal; Windows members are proven individually by creation time.
+ * `leaderExited`: this engine saw its own child exit. A process group id is not reused while the group has members, so the
+ * remaining group is still ours. After a restart nobody witnessed the exit, and a missing leader stays unproven. */
+async function terminate(c:ProcessControl,r:ProcessRecord,leaderExited=false):Promise<boolean>{
  const pid=r.pid,expected=r.identity;
  if(!pid)return true;
  const before=await owned(c,r);
  if(!before.size)return true;
  if(!c.ownedOnly){
   const current=await c.identity(pid);
-  if(!expected||!current)return false;
-  if(current!==expected)return true; // old leader no longer exists; never signal reused PID
+  if(!expected||!current&&!leaderExited)return false;
+  if(current&&current!==expected)return true; // old leader no longer exists; never signal reused PID
  }
  await c.signal(pid,'TERM',before);
  for(let i=0;i<10;i++){if(!await alive(c,r))return true;await sleep(100);}
@@ -89,13 +94,17 @@ export class ProcessSupervisor {
   const sanitize=(line:string)=>{for(const secret of spec.redact??[])if(secret)line=line.split(secret).join('[REDACTED]');return line;};
   const launchTicks=tickNow(); // taken before spawn so it never post-dates the child's creation time
   let child:ChildProcess;
-  try{child=spawn(spec.executable,spec.args,{cwd:spec.cwd,env:spec.env??process.env,detached:true,windowsHide:true,stdio:['pipe','pipe','pipe'],shell:false});}
+  const job=spec.contain&&process.platform==='win32';
+  const target=job?jobLaunch(spec.executable,spec.args,spec.env??process.env):{executable:spec.executable,args:spec.args,env:spec.env??process.env};
+  // PowerShell exits silently without a console, so the job wrapper cannot be detached.
+  try{child=spawn(target.executable,target.args,{cwd:spec.cwd,env:target.env,detached:!job,windowsHide:true,stdio:['pipe','pipe','pipe'],shell:false});}
   catch(e){r.state='EXITED';r.endedAt=now();r.outcome='FAILED';r.reason='Launch failed: '+(e instanceof Error?e.message:String(e));this.save(r);throw e;}
   let stopped:string|undefined,providerError:string|undefined,launchError:string|undefined,finish!: (v:ProcessResult)=>void;
   let identityReady:Promise<void>=Promise.resolve();
   const completion=new Promise<ProcessResult>(resolve=>{finish=resolve;});
   let finalizing=false,treeTimer:NodeJS.Timeout|undefined,snapshotBusy=false;
   const deadline=setTimeout(()=>{void stop('Session deadline exceeded');},spec.deadlineMs);
+  const exited=()=>child.exitCode!==null||child.signalCode!==null;
   const finalize=async(code:number|null,signal:NodeJS.Signals|null)=>{
    if(finalizing)return;finalizing=true;clearTimeout(deadline);
    await identityReady;if(treeTimer)clearInterval(treeTimer);
@@ -103,13 +112,13 @@ export class ProcessSupervisor {
    let settled=true,reason=stopped??launchError??providerError??(code===0?'Process exited normally':'Process exited with code '+code+(signal?' / '+signal:''));
    try{
     if(r.pid&&await alive(c,r)){
-     if(c.ownedOnly){settled=await terminate(c,r);if(!settled)reason='Owned process tree did not settle';}
+     if(c.ownedOnly){settled=await terminate(c,r,exited());if(!settled)reason='Owned process tree did not settle';}
      else{
       const current=await c.identity(r.pid);
       // A reused group leader is not our process. Never signal it.
       if(current&&r.identity&&current!==r.identity){settled=true;}
       else if(!r.identity){settled=false;reason='Process group survived without verified launch identity';}
-      else {settled=await terminate(c,r);if(!settled)reason='Process group did not settle';}
+      else {settled=await terminate(c,r,exited());if(!settled)reason='Process group did not settle';}
      }
     }
    }catch(e){settled=false;reason='Could not verify process group settlement: '+String(e);}
@@ -122,7 +131,7 @@ export class ProcessSupervisor {
   const stop=async(reason:string):Promise<ProcessResult>=>{
    if(finalizing)return completion;
    stopped=reason;await identityReady;
-   try{if(r.pid){if(c.ownedOnly&&r.tree)await refreshTree(c,r);if(!(await terminate(c,r)))void finalize(null,null);}}
+   try{if(r.pid){if(c.ownedOnly&&r.tree)await refreshTree(c,r);if(!(await terminate(c,r,exited())))void finalize(null,null);}}
    catch(e){launchError='Could not terminate process: '+String(e);void finalize(null,null);}
    setTimeout(()=>{if(!finalizing)void finalize(null,null);},2500).unref();
    return completion;
@@ -161,7 +170,7 @@ export class ProcessSupervisor {
     // A leaked child can hold stdout/stderr open after the leader has exited. Settle its group
     // promptly; close still drains buffered logs in the ordinary path.
     if(c.ownedOnly)r.exitTicks=String(windowsTicks(Date.now()));
-    void (async()=>{await identityReady;if(c.ownedOnly&&await refreshTree(c,r))this.save(r);if(r.pid&&(r.identity||c.ownedOnly)&&await alive(c,r))await terminate(c,r);})().catch(e=>{launchError='Failed to settle child group: '+String(e);});
+    void (async()=>{await identityReady;if(c.ownedOnly&&await refreshTree(c,r))this.save(r);if(r.pid&&(r.identity||c.ownedOnly)&&await alive(c,r))await terminate(c,r,true);})().catch(e=>{launchError='Failed to settle child group: '+String(e);});
     setTimeout(()=>{if(!finalizing)void finalize(code,signal);},2500).unref();
    });
    child.once('close',(code,signal)=>void finalize(code,signal));
