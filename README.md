@@ -6,6 +6,10 @@ Target initial engine release: `0.3.0`.
 
 The project begins with a clean implementation and has no legacy migration or backward-compatibility obligation. Development follows the approved implementation plan; release acceptance is tracked separately.
 
+## Install
+
+Follow the installation guide, with screenshots: [English](docs/InstallationGuide.html) or [Turkish](docs/InstallationGuide.tr.html). GitHub shows HTML files as source, so open the file in a browser from your local copy.
+
 ## Product definition
 
 - [Manifesto](docs/Manifesto.md) — purpose, scope, responsibility boundaries and design principles.

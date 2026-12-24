@@ -32,44 +32,24 @@ One data home serves one project, which can contain multiple writable
 repositories and read-only references. Keep the data home outside every
 repository. No human developer edits the same project during active work.
 
-## Package and install
+## Install
 
-Distribution requires the engine npm tarball (including the worker Dockerfile
-and build instructions) and the VSIX where available. The worker image is
-built locally on the prepared host; a prebuilt worker image or Compose stack
-is not a distribution requirement.
+The [installation guide](InstallationGuide.html) ([Turkish](InstallationGuide.tr.html)) has every
+step with screenshots: engine, worker image, Claude token, VS Code extension,
+first repository, first small job, common problems, update and removal. Open it
+in a browser.
 
-From the Factory source root:
+A distribution consists of the engine npm tarball (including the worker
+Dockerfile and [build instructions](../worker/README.md)) and the VSIX. The
+worker image is built on the prepared host; the engine starts containers from
+it on demand, so do not run permanent worker containers or a Compose stack. To
+run the extension without installing it, see the
+[extension README](../extensions/vscode/README.md).
 
-```sh
-npm ci
-npm run build
-npm pack
-npm install --global ./ai-software-factory-0.3.0.tgz
-factory version
-```
-
-A locally installed VS Code and compatible VS Code Extension Manager (vsce)
-are required to package and install the optional UI. From `extensions/vscode`:
-
-```sh
-vsce package --out ai-software-factory-0.3.0.vsix
-code --install-extension ai-software-factory-0.3.0.vsix
-```
-
-Alternatively, use the extension development host; see
-[extension README](../extensions/vscode/README.md). Install tooling only on
-the prepared host. The engine and extension communicate through the structured
-CLI; they must point to the same data home.
-
-## Build the worker image locally
-
-Follow [worker image build instructions](../worker/README.md), using the
-Dockerfile shipped in the engine package or source repository. Set the
-approved Claude Code version, build the image, add any project-specific
-toolchains before use, and configure its image tag under Settings → Execution.
-The engine uses that local image to launch containers on demand; do not
-start permanent worker containers or a Compose stack.
+On Windows, `scripts/start-factory.ps1` keeps the worker token encrypted for
+your account and starts the runtime with it. After a change to the screens,
+`scripts/guide-screenshots.mjs` takes all images of the guide again; its first
+lines say how to run it.
 
 ## Configure and verify
 

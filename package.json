@@ -25,6 +25,7 @@
   "files": [
     "dist/",
     "docs/",
+    "scripts/start-factory.ps1",
     "worker/",
     "README.md",
     "extensions/vscode/README.md"

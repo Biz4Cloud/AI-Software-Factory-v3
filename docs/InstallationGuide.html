@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Install Factory</title>
+<meta name="description" content="Installation guide for AI Software Factory: engine, worker image, VS Code extension and a first small job.">
+<link rel="stylesheet" href="install-guide.css">
+</head>
+<body>
+<header>
+<div class="top"><span>AI Software Factory 0.3.0</span><a href="InstallationGuide.tr.html" hreflang="tr" lang="tr">Türkçe</a></div>
+<h1>Install Factory</h1>
+<p class="intro">This guide takes you from an empty computer to a first piece of work that Factory writes, reviews and commits to your repository. You need to be comfortable with a terminal; you do not need to know Factory.</p>
+<figure><div class="scroll"><svg viewBox="0 0 960 330" role="img" aria-label="The VS Code extension calls the Factory runtime, which starts worker containers. Workers use Claude and edit your repository; the runtime commits the reviewed result." fill="currentColor">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="currentColor"/></marker></defs>
+<rect x="1" y="1" width="776" height="328" rx="16" fill="none" stroke="#6d7390" stroke-dasharray="5 5"/><text x="20" y="28" font-size="13" fill="#a9aec4">Your computer</text>
+<rect x="24" y="58" width="166" height="72" rx="12" fill="#16305c" stroke="#8fbcff"/><text x="107.0" y="89" text-anchor="middle" font-size="15" font-weight="600">VS Code extension</text><text x="107.0" y="110" text-anchor="middle" font-size="12.5" fill="#a9aec4">what you see and click</text>
+<rect x="302" y="58" width="176" height="72" rx="12" fill="#16305c" stroke="#8fbcff"/><text x="390.0" y="89" text-anchor="middle" font-size="15" font-weight="600">Factory runtime</text><text x="390.0" y="110" text-anchor="middle" font-size="12.5" fill="#a9aec4">plans, starts, records</text>
+<rect x="576" y="58" width="180" height="72" rx="12" fill="#16305c" stroke="#8fbcff"/><text x="666.0" y="89" text-anchor="middle" font-size="15" font-weight="600">Worker container</text><text x="666.0" y="110" text-anchor="middle" font-size="12.5" fill="#a9aec4">Claude Code in Docker</text>
+<rect x="302" y="232" width="176" height="72" rx="12" fill="#1e202b" stroke="#6d7390"/><text x="390.0" y="263" text-anchor="middle" font-size="15" font-weight="600">Data home</text><text x="390.0" y="284" text-anchor="middle" font-size="12.5" fill="#a9aec4">state, logs, caches</text>
+<rect x="576" y="232" width="180" height="72" rx="12" fill="#1e202b" stroke="#6d7390"/><text x="666.0" y="263" text-anchor="middle" font-size="15" font-weight="600">Your repository</text><text x="666.0" y="284" text-anchor="middle" font-size="12.5" fill="#a9aec4">a local Git folder</text>
+<rect x="830" y="58" width="122" height="72" rx="12" fill="#1e202b" stroke="#6d7390"/><text x="891.0" y="89" text-anchor="middle" font-size="15" font-weight="600">Claude</text><text x="891.0" y="110" text-anchor="middle" font-size="12.5" fill="#a9aec4">online service</text>
+
+<polyline points="190,94 300,94" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/><text x="246" y="84" text-anchor="middle" font-size="12.5">asks, orders</text>
+<polyline points="478,94 574,94" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/><text x="526" y="84" text-anchor="middle" font-size="12.5">starts</text>
+<polyline points="756,94 828,94" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/><text x="804" y="84" text-anchor="middle" font-size="12.5">token</text>
+
+<polyline points="350,130 350,230" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/><text x="340" y="185" text-anchor="end" font-size="12.5">keeps its state</text>
+<polyline points="666,130 666,230" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/><text x="676" y="185" text-anchor="start" font-size="12.5">edits files</text>
+<polyline points="440,130 440,205 530,205 530,268 574,268" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/><text x="485" y="197" text-anchor="middle" font-size="12.5">commits</text>
+
+</svg></div><figcaption>You install the three blue parts. The runtime is the engine running in the background: it starts one container for each job, and commits the work to your repository after a second agent has reviewed it.</figcaption></figure>
+</header>
+<div class="page">
+<nav class="scroll" aria-label="Sections"><a href="#requirements">Requirements</a><a href="#engine">Engine</a><a href="#worker">Worker image</a><a href="#token">Claude token</a><a href="#start">First start</a><a href="#extension">Extension</a><a href="#repository">Repository</a><a href="#execution">Worker settings</a><a href="#first-job">First job</a><a href="#problems">Problems</a><a href="#update">Update, remove</a></nav>
+<main>
+<section id="requirements">
+<h2>1. Check what you need</h2>
+<p>Factory does not install any of these for you. Install what is missing first, then come back.</p>
+<table class="stack"><thead><tr><th>Program</th><th>Why</th><th>Needed</th></tr></thead><tbody><tr><td><a href="https://nodejs.org/en/download">Node.js</a></td><td>Runs the engine</td><td>Version 24</td></tr>
+<tr><td><a href="https://git-scm.com/downloads">Git</a></td><td>Factory works on Git repositories</td><td>Any current version</td></tr>
+<tr><td><a href="https://docs.docker.com/get-started/get-docker/">Docker</a></td><td>Every agent works in its own container</td><td>Docker Desktop on Windows, Docker Engine on Linux; it must be running with Linux containers</td></tr>
+<tr><td><a href="https://code.visualstudio.com/download">VS Code</a></td><td>Shows Factory</td><td>A current version, with the <code>code</code> command</td></tr>
+<tr><td><a href="https://code.claude.com/docs/en/setup">Claude Code</a></td><td>The agent itself</td><td>Installed and logged in, with a Claude subscription</td></tr>
+</tbody></table>
+
+<p>You also need access to the Factory source repository on GitHub, because no ready-made package is published. This guide installs from source.</p>
+<p>Check everything at once:</p>
+<div class="code" data-copy="Copy" data-copied="Copied"><div><span>PowerShell</span></div><pre tabindex="0"><code>node --version
+git --version
+code --version
+claude auth status
+docker version --format &#x27;{{.Server.Os}} {{.Server.Version}}&#x27;</code></pre></div>
+
+<p>Node must print <code>v24</code>, Claude must say that you are logged in, and Docker must print <code>linux</code> with a version.</p>
+<h3>Windows: allow local scripts</h3>
+<p>A new Windows blocks every PowerShell script, including npm. Allow scripts that are on your own computer, once:</p>
+<div class="code" data-copy="Copy" data-copied="Copied"><div><span>PowerShell</span></div><pre tabindex="0"><code>Set-ExecutionPolicy -Scope CurrentUser RemoteSigned</code></pre></div>
+
+<div class="note"><p><strong>Tested on Windows 11.</strong> The Linux commands in this guide follow the same design, but the whole path has not been tried on a Linux desktop. macOS has not been tried at all.</p></div>
+</section>
+<section id="engine">
+<h2>2. Install the engine</h2>
+<p>The engine is the <code>factory</code> command. This guide keeps everything in <code>C:\Factory</code>; another folder works as well, if you change it in every command.</p>
+<div class="code" data-copy="Copy" data-copied="Copied"><div><span>PowerShell</span></div><pre tabindex="0"><code>mkdir C:\Factory
+cd C:\Factory
+git clone https://github.com/Biz4Cloud/AI-Software-Factory-v3.git source
+cd source
+npm ci
+npm run build
+npm pack
+npm install --global .\ai-software-factory-0.3.0.tgz
+factory version</code></pre></div>
+<div class="code out"><div style="padding-block:8px"><span>The last line should be</span></div><pre tabindex="0"><code>{&quot;version&quot;:&quot;0.3.0&quot;}</code></pre></div>
+<details><summary>On Linux</summary><div class="code" data-copy="Copy" data-copied="Copied"><div><span>Terminal</span></div><pre tabindex="0"><code>mkdir -p ~/factory &amp;&amp; cd ~/factory
+git clone https://github.com/Biz4Cloud/AI-Software-Factory-v3.git source
+cd source
+npm ci
+npm run build
+npm pack
+npm install --global ./ai-software-factory-0.3.0.tgz
+factory version</code></pre></div>
+<p>If the global install asks for administrator rights, give npm a folder of your own instead of using <code>sudo</code>: <code>npm config set prefix ~/.local</code>.</p></details>
+</section>
+<section id="worker">
+<h2>3. Build the worker image</h2>
+<p>Each agent works inside a fresh container made from this image. It holds Node.js, Git and the same Claude Code version you have. Run this in the <code>source</code> folder:</p>
+<div class="code" data-copy="Copy" data-copied="Copied"><div><span>PowerShell</span></div><pre tabindex="0"><code>$claudeVersion = (claude --version).Split(&#x27; &#x27;)[0]
+docker build -f worker/Dockerfile `
+  --build-arg BASE_IMAGE=node:24-bookworm-slim `
+  --build-arg CLAUDE_CODE_VERSION=$claudeVersion `
+  -t factory-worker:0.3.0 worker</code></pre></div>
+<details><summary>On Linux</summary><div class="code" data-copy="Copy" data-copied="Copied"><div><span>Terminal</span></div><pre tabindex="0"><code>docker build -f worker/Dockerfile \
+  --build-arg BASE_IMAGE=node:24-bookworm-slim \
+  --build-arg CLAUDE_CODE_VERSION=&quot;$(claude --version | cut -d&#x27; &#x27; -f1)&quot; \
+  -t factory-worker:0.3.0 worker</code></pre></div>
+</details>
+<h3>Add the tools your project needs</h3>
+<p>Agents can only run what is in the image. If your project uses Python, .NET or anything besides Node.js, make your own image on top of this one, give it another name, and use that name in step 8. An example for Python:</p>
+<div class="code" data-copy="Copy" data-copied="Copied"><div><span>Dockerfile</span></div><pre tabindex="0"><code>FROM factory-worker:0.3.0
+RUN apt-get update &amp;&amp; apt-get install -y --no-install-recommends python3 &amp;&amp; rm -rf /var/lib/apt/lists/*</code></pre></div>
+
+<p>Never put a password or token in the image.</p>
+</section>
+<section id="token">
+<h2>4. Save the Claude token</h2>
+<p>Containers cannot use the Claude login of your computer, so they get a token of their own. Create one; your browser opens and the token appears in the terminal:</p>
+<div class="code" data-copy="Copy" data-copied="Copied"><div><span>PowerShell</span></div><pre tabindex="0"><code>claude setup-token</code></pre></div>
+
+<p>Now give it to the start script of this repository. It asks for the token without showing it, and saves it encrypted so that only your Windows account can read it:</p>
+<div class="code" data-copy="Copy" data-copied="Copied"><div><span>PowerShell</span></div><pre tabindex="0"><code>.\scripts\start-factory.ps1 -SaveToken</code></pre></div>
+
+<p>Check that a container can really reach Claude with it. The answer should be <code>OK</code>:</p>
+<div class="code" data-copy="Copy" data-copied="Copied"><div><span>PowerShell</span></div><pre tabindex="0"><code>.\scripts\start-factory.ps1 -Check</code></pre></div>
+
+<div class="note"><p><strong>Treat the token like a password.</strong> Do not write it in a repository, a task or a request. After you change it, stop and start Factory: a running one keeps the old token.</p></div>
+</section>
+<section id="start">
+<h2>5. Start Factory</h2>
+<div class="code" data-copy="Copy" data-copied="Copied"><div><span>PowerShell</span></div><pre tabindex="0"><code>.\scripts\start-factory.ps1</code></pre></div>
+<div class="code out"><div style="padding-block:8px"><span>The answer contains</span></div><pre tabindex="0"><code>{&quot;state&quot;:&quot;RUNNING&quot;,&quot;version&quot;:&quot;0.3.0&quot;,&quot;dataHome&quot;:&quot;C:\\Factory\\home&quot;, …}</code></pre></div>
+
+<p>Factory now runs in the background. You can close the terminal. After a restart of the computer, run the same command again.</p>
+<p><code>C:\Factory\home</code> is the <strong>data home</strong>: it holds the settings, history and logs of one project. Keep it outside your repositories, and use another data home for another project: <code>.\scripts\start-factory.ps1 -DataHome C:\Factory\home2</code>.</p>
+<details><summary>On Linux</summary><p>Paste the token when the first line waits for it; it is not shown. Your own password manager can fill the variable as well.</p><div class="code" data-copy="Copy" data-copied="Copied"><div><span>Terminal (bash)</span></div><pre tabindex="0"><code>read -rs CLAUDE_CODE_OAUTH_TOKEN
+export CLAUDE_CODE_OAUTH_TOKEN
+factory runtime start --data-home ~/factory/home
+unset CLAUDE_CODE_OAUTH_TOKEN</code></pre></div>
+</details>
+</section>
+<section id="extension">
+<h2>6. Install the VS Code extension</h2>
+<p>Still in the <code>source</code> folder:</p>
+<div class="code" data-copy="Copy" data-copied="Copied"><div><span>PowerShell</span></div><pre tabindex="0"><code>cd extensions\vscode
+npx --yes @vscode/vsce package --skip-license --out ai-software-factory-0.3.0.vsix
+code --install-extension ai-software-factory-0.3.0.vsix
+cd ..\..</code></pre></div>
+<p>On Linux, write the paths with <code>/</code>.</p><figure><a href="images/install/extension-installed.png" title="Open the full-size image"><img src="images/install/extension-installed.png" width="1280" height="800" loading="lazy" alt="VS Code extensions list with AI Software Factory 0.3.0 installed"></a><figcaption>The extension is in the list, and a factory icon appears in the bar on the left.</figcaption></figure>
+
+<h3>Tell it where the data home is</h3>
+<p>Open the VS Code settings (<code>Ctrl+,</code>), search for <code>factory.</code> and fill in <strong>Data Home</strong>. The other three fields can stay as they are.</p>
+<figure><a href="images/install/extension-settings.png" title="Open the full-size image"><img src="images/install/extension-settings.png" width="1280" height="800" loading="lazy" alt="VS Code settings page showing the four Factory settings, with Data Home set to C:\Factory\home"></a><figcaption>Data Home must be the same folder you started Factory with.</figcaption></figure>
+
+<p>Click the factory icon. If Factory runs, you see this page:</p>
+<figure><a href="images/install/overview-running.png" title="Open the full-size image"><img src="images/install/overview-running.png" width="1280" height="640" loading="lazy" alt="Factory Overview: Running, Claude Ready, Docker worker Not ready"></a><figcaption>Claude is ready. The worker is not, because Factory does not know your image yet. You fix that in step 8.</figcaption></figure>
+
+<h3>If it says “The runtime is stopped”</h3>
+<p>Start it with <code>start-factory.ps1</code> from step 5, not with the <strong>Start runtime</strong> button. The button works too, but it does not know your saved token, so agents could not log in. <strong>Stop runtime</strong> is safe to use.</p>
+<figure><a href="images/install/overview-stopped.png" title="Open the full-size image"><img src="images/install/overview-stopped.png" width="1280" height="640" loading="lazy" alt="Factory Overview saying that the runtime is stopped"></a><figcaption>The page while Factory is stopped.</figcaption></figure>
+</section>
+<section id="repository">
+<h2>7. Connect your repository</h2>
+<p>Open <strong>Settings</strong>, then the <strong>Project</strong> tab, and choose <strong>Add a repository</strong>. Pick the top folder of a Git repository with at least one commit. The pictures use a small sample called <code>hello-app</code>.</p>
+<figure><a href="images/install/repository-new.png" title="Open the full-size image"><img src="images/install/repository-new.png" width="1280" height="800" loading="lazy" alt="New repository form with name, folder, approved commit, branch and remote"></a><figcaption>Factory fills in the form from the folder.</figcaption></figure>
+
+<ul>
+<li><strong>Approved commit</strong> is the version agents start from. The newest commit is filled in.</li>
+<li><strong>Remote</strong> can stay empty. Commits then stay on your computer. A good choice for the first try.</li>
+<li><strong>Push after each approved commit</strong> is off. Turn it on later if you want Factory to push.</li>
+</ul>
+<p>Press <strong>Add repository</strong>.</p>
+<figure><a href="images/install/repository-ready.png" title="Open the full-size image"><img src="images/install/repository-ready.png" width="1280" height="580" loading="lazy" alt="The hello-app repository marked Ready for work"></a><figcaption>“Ready for work” means that the folder, branch and commit are all right.</figcaption></figure>
+
+<div class="note"><p><strong>Do not edit the same repository by hand while agents work in it.</strong> Commit or put aside your own changes first.</p></div>
+</section>
+<section id="execution">
+<h2>8. Choose the image and check</h2>
+<p>On the <strong>Execution</strong> tab, write the name of your image in <strong>Prepared worker image</strong> and press <strong>Save</strong>.</p>
+<figure><a href="images/install/execution.png" title="Open the full-size image"><img src="images/install/execution.png" width="1280" height="800" loading="lazy" alt="Execution tab with the worker image factory-worker:0.3.0 and a Save button"></a><figcaption>Ten agents may work at the same time. On a small computer, start with 2 or 3.</figcaption></figure>
+
+<p>Go back to <strong>Overview</strong> and press <strong>Check again</strong>. Factory starts a short test container.</p>
+<figure><a href="images/install/overview-ready.png" title="Open the full-size image"><img src="images/install/overview-ready.png" width="1280" height="640" loading="lazy" alt="Overview with Claude Ready and Docker worker Ready"></a><figcaption>Both lines say Ready. The installation is complete.</figcaption></figure>
+</section>
+<section id="first-job">
+<h2>9. Give it a first small job</h2>
+<p>This shows that all parts work together. It uses a little of your Claude plan.</p>
+<p>Open <strong>Work Requests</strong>, describe something small, press <strong>Create request</strong>, then <strong>Start request</strong>.</p>
+<figure><a href="images/install/request-new.png" title="Open the full-size image"><img src="images/install/request-new.png" width="1280" height="560" loading="lazy" alt="New request form with a title and a description"></a><figcaption>Say what you want, in your own words.</figcaption></figure>
+
+<p>An agent reads the code and proposes a solution. Nothing has changed yet. Read the proposal and the files it may change. If you want something else, write it under the conversation. If you agree, press <strong>Authorize this solution</strong> at the end of the proposal and confirm.</p>
+<figure><a href="images/install/request-solution.png" title="Open the full-size image"><img src="images/install/request-solution.png" width="1280" height="800" loading="lazy" alt="A proposed solution with files, risks and limits next to the conversation"></a><figcaption>The proposal is on the right. Only the listed files may be changed.</figcaption></figure>
+
+<p>One agent writes the change, and another one reviews it. You can follow both on <strong>Overview</strong>.</p>
+<figure><a href="images/install/overview-working.png" title="Open the full-size image"><img src="images/install/overview-working.png" width="1280" height="710" loading="lazy" alt="Overview while an agent works on the task"></a><figcaption>Factory at work.</figcaption></figure>
+
+<p>When the review passes, Factory makes the commit.</p>
+<figure><a href="images/install/overview-delivered.png" title="Open the full-size image"><img src="images/install/overview-delivered.png" width="1280" height="710" loading="lazy" alt="Overview with the task under Delivered"></a><figcaption>The task is delivered. Click it to see the details.</figcaption></figure>
+<figure><a href="images/install/task-delivered.png" title="Open the full-size image"><img src="images/install/task-delivered.png" width="1280" height="800" loading="lazy" alt="Task page with accepted criteria, changed files, review and commit"></a><figcaption>What was asked, what changed, the review and the commit.</figcaption></figure>
+<p>Look at the result in your repository:</p><div class="code" data-copy="Copy" data-copied="Copied"><div><span>PowerShell</span></div><pre tabindex="0"><code>git log --stat -1</code></pre></div>
+
+<div class="note ok"><p><strong>Done.</strong> For larger work, import a task plan on the <strong>Task Plan</strong> page. <a href="Operations.md">Operations</a> describes daily use.</p></div>
+</section>
+<section id="problems">
+<h2>If something goes wrong</h2>
+<p>These are the messages as Factory shows them. After each fix, press <strong>Check again</strong> on Overview.</p>
+<div class="error"><h3>Factory command unavailable or timed out: ENOENT</h3>
+<p>VS Code cannot find the <code>factory</code> command. Close <em>all</em> VS Code windows and open it again, so that it sees the new <code>PATH</code>. If the message stays, write the full path of <code>C:\Factory\source\dist\cli\main.js</code> in the <strong>Cli Path</strong> setting.</p></div>
+<figure><a href="images/install/error-command.png" title="Open the full-size image"><img src="images/install/error-command.png" width="1280" height="600" loading="lazy" alt="Factory page with the red message Factory command unavailable"></a><figcaption>The extension when it cannot find the command.</figcaption></figure>
+
+<div class="error"><h3>… cannot be loaded because running scripts is disabled on this system</h3><p>Windows blocks scripts. See “Allow local scripts” in <a href="#requirements">step 1</a>.</p></div>
+<div class="error"><h3>Prepared worker image not available locally</h3><p>There is no image with the name you wrote. Compare it with the list from <code>docker images</code>, or build the image as in <a href="#worker">step 3</a>. Factory never downloads it.</p></div>
+<figure><a href="images/install/error-image.png" title="Open the full-size image"><img src="images/install/error-image.png" width="1280" height="660" loading="lazy" alt="Overview with Docker worker Not ready: Prepared worker image not available locally"></a><figcaption>The reason is written next to “Docker worker”.</figcaption></figure>
+
+<div class="error"><h3>Local Docker capability probe failed</h3><p>Docker is installed but does not answer. Start Docker Desktop and wait until it says that it is running.</p></div>
+<div class="error"><h3>Docker daemon does not run Linux containers</h3><p>In the menu of the Docker Desktop icon, choose <strong>Switch to Linux containers</strong>.</p></div>
+<div class="error"><h3>Worker containers cannot reach the Factory Task MCP endpoint</h3><p>A container could not connect back to Factory. A firewall or VPN is the usual cause: allow local connections from Docker, or try once with the VPN off.</p></div>
+<div class="error"><h3>Claude Code authentication status did not succeed</h3><p>Claude on your computer is not logged in. Run <code>claude auth login</code>.</p></div>
+<div class="error"><h3>Worker Claude Code reported unsuccessful result</h3><p>Open the log of that run on <strong>Agents &amp; Logs</strong>. If it says “Not logged in”, Factory was started without the token, usually with the <strong>Start runtime</strong> button. Press <strong>Stop runtime</strong> and start it with <code>start-factory.ps1</code>. If the token itself has expired, save a new one as in <a href="#token">step 4</a>.</p></div>
+<div class="error"><h3>The runtime is RUNNING. Stop it first</h3><p>Factory already runs. That is fine, unless you changed the token: then press <strong>Stop runtime</strong> and start again.</p></div>
+<div class="error"><h3>This folder is not the top folder of a Git repository</h3><p>Choose the folder that contains <code>.git</code>, not a folder inside it.</p></div>
+<div class="error"><h3>This extension needs a newer Factory engine</h3><p>Engine and extension come from different versions. Install both again as in <a href="#update">Update</a>.</p></div>
+</section>
+<section id="update">
+<h2>Update or remove Factory</h2>
+<h3>Update</h3>
+<p>Let running work finish or pause it first. Your data home stays as it is. The file names contain the version, so change them if the version has changed.</p>
+<div class="code" data-copy="Copy" data-copied="Copied"><div><span>PowerShell</span></div><pre tabindex="0"><code>factory runtime stop --data-home C:\Factory\home
+cd C:\Factory\source
+git pull
+npm ci
+npm run build
+npm pack
+npm install --global .\ai-software-factory-0.3.0.tgz
+cd extensions\vscode
+npx --yes @vscode/vsce package --skip-license --out ai-software-factory-0.3.0.vsix
+code --install-extension ai-software-factory-0.3.0.vsix --force
+cd ..\..
+.\scripts\start-factory.ps1</code></pre></div>
+
+<p>Reload the VS Code window afterwards. If the <code>worker</code> folder has changed, or you want a newer Claude Code in the containers, build the image again as in <a href="#worker">step 3</a>.</p>
+<h3>Remove</h3>
+<div class="code" data-copy="Copy" data-copied="Copied"><div><span>PowerShell</span></div><pre tabindex="0"><code>factory runtime stop --data-home C:\Factory\home
+code --uninstall-extension biz4cloud.ai-software-factory
+npm uninstall --global ai-software-factory
+docker image rm factory-worker:0.3.0
+Remove-Item &quot;$env:LOCALAPPDATA\ai-software-factory&quot; -Recurse</code></pre></div>
+
+<p>Then delete <code>C:\Factory</code> yourself, if you want. It contains the data home with all history and logs, and any repository you put there. Repositories elsewhere are not touched.</p>
+</section>
+</main>
+</div>
+<script src="install-guide.js"></script>
+</body>
+</html>
