@@ -107,7 +107,8 @@ async function main() {
   let spawnError: Error | undefined;
   child.once('error', e => { spawnError = e; });
   child.unref();
-  for (let n = 0; n < 50; n++) {
+  // A busy computer can need many seconds to start Node; an engine that ends by itself is noticed at once.
+  for (const until = Date.now() + 15000; Date.now() < until;) {
     if (spawnError) throw spawnError;
     const current = await call(home, '/status');
     if (current?.state === 'RUNNING') { print(current); return; }

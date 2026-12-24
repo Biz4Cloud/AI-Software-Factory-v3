@@ -110,9 +110,15 @@ async function profilesTab(ctx,config){
 
 /** Where an issue is corrected. */
 const tabOf=i=>({WORKER_IMAGE_REQUIRED:'Execution',NO_ENABLED_PROFILE:'Agent profiles'})[i.code]||'Project';
+const listed=(label,before,after)=>{
+ if(!after)return [];
+ const ids=[...new Set([...before,...after].map(x=>x.id))].filter(id=>JSON.stringify(before.find(x=>x.id===id))!==JSON.stringify(after.find(x=>x.id===id)));
+ return ['<li>'+label+(ids.length?': '+ids.map(mono).join(', '):'')+'</li>'];
+};
 async function material(ctx,config){
  const patch=ctx.state.pendingMaterial,affected=ctx.state.pendingTasks;
- const changes=[...['environment','workerImage'].filter(k=>patch.execution&&patch.execution[k]!==config.execution[k]).map(k=>'<li>'+(k==='workerImage'?'Worker image':'Environment')+': '+mono(config.execution[k]||'none')+' to '+mono(patch.execution[k]||'none')+'</li>'),...(patch.repositories?['<li>Repositories</li>']:[]),...(patch.services?['<li>Services</li>']:[])].join('');
+ const changes=[...['environment','workerImage'].filter(k=>patch.execution&&patch.execution[k]!==config.execution[k]).map(k=>'<li>'+(k==='workerImage'?'Worker image':'Environment')+': '+mono(config.execution[k]||'none')+' to '+mono(patch.execution[k]||'none')+'</li>'),...listed('Repositories',config.repositories,patch.repositories),...listed('Services',config.services,patch.services),
+  ...[['requireOwnerAcceptance','You accept every task yourself'],['allowHostWork','Work outside the container']].filter(([k])=>patch.policy&&patch.policy[k]!==config.policy[k]).map(([k,label])=>'<li>'+label+': '+(patch.policy[k]?'no to yes':'yes to no')+'</li>')].join('');
  const discard=act('Keep the old settings',{action:'discardMaterial'});
  if(affected){
   const tasks=await ctx.command('task.list');

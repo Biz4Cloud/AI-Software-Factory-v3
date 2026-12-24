@@ -147,3 +147,28 @@ test('cancelled work shows the time until it was cancelled and does not keep cou
  assert.match(await show({status:'PAUSED'}),/paused, started .* ago/);
  assert.match(await page('requests').render(context(request({},{status:'CANCELLED',updatedAt:at(65)}),{requestId:'w'})),/1m 5s/);
 });
+
+test('a task page offers what its stop allows: files outside the scope, no reviewer, an uncertain external job',async()=>{
+ const task={id:'t',workflowId:'w',title:'T',approved:true,status:'IN_REVIEW',submissionId:'s',scope:{writes:[]},acceptanceCriteria:[],contributingAgents:[]};
+ const data=(reasons,jobs=[])=>({'task.get':task,'workflow.get':{id:'w',type:'PLAN',title:'W',status:'ACTIVE'},'scheduler.status':{tasks:[{id:'t',state:'BLOCKED',reasons}]},'delivery.changes':{available:false},'external.list':jobs});
+ const show=async(...a)=>page('task').render(context(data(...a),{taskId:'t'}));
+ let body=await show([{code:'UNEXPECTED_CHANGES',detail:'Files: app:x.txt'}]);for(const x of ['app:x.txt','keepFiles','retryDelivery'])assert.ok(body.includes(x),x);
+ body=await show([{code:'NO_INDEPENDENT_REVIEWER'}]);assert.match(body,/Nobody can review this result/);assert.doesNotMatch(body,/external/i);
+ const job=o=>({id:'j',provider:'ci',target:'build',status:'UNKNOWN',reason:'Lost',...o});
+ body=await show([{code:'EXTERNAL_UNKNOWN',detail:'x'}],[job()]);assert.match(body,/attachReference/);assert.doesNotMatch(body,/retryObservation/);
+ body=await show([{code:'EXTERNAL_UNKNOWN',detail:'x'}],[job({operationRef:'run-7'})]);assert.match(body,/retryObservation/);assert.match(body,/run-7/);
+ const ctx=context({});ctx.vscode.window.showInputBox=async()=>'Checked';await page('task').handle(ctx,{action:'retryObservation',id:'j'});await page('task').handle(ctx,{action:'attachReference',id:'j',values:{operationRef:' run-7 '}});await page('task').handle(ctx,{action:'keepFiles',taskId:'t'});
+ assert.deepEqual(ctx.sent,[['external.retryObservation',{id:'j',reason:'Checked'}],['external.attachReference',{id:'j',operationRef:'run-7'}],['delivery.keepUnexpected',{taskId:'t',reason:'Checked'}]]);
+ await assert.rejects(page('task').handle(ctx,{action:'attachReference',id:'j',values:{operationRef:' '}}),/reference/);
+});
+test('settled questions disappear, planning that waits is not called running, and a policy change is named',async()=>{
+ const issue=(id,o={})=>({id,description:'Question '+id,status:'PENDING',workflowId:'w',taskId:'t',...o});
+ const body=await page('agents').render(context({'project.get':project,'task.list':[{id:'t',title:'T',status:'IN_PROGRESS'},{id:'x',title:'X',status:'CANCELLED'}],'workflow.list':[{id:'w',title:'W',status:'ACTIVE'},{id:'o',title:'O',status:'COMPLETED'}],'scheduler.status':{attempts:[],issues:[issue('one'),issue('two',{status:'RESOLVED'}),issue('three',{taskId:'x'}),issue('four',{workflowId:'o',taskId:undefined}),issue('five',{status:'BLOCKED',retryable:false})]}}));
+ assert.deepEqual([...new Set(body.match(/Question \w+/g))],['Question one','Question five']);assert.match(body,/resolveIssue/);assert.doesNotMatch(body,/retryIssue/);
+ const plan={workflow:{id:'w',title:'W',status:'DRAFT'},phases:[],tasks:[],proposals:[],decisions:[],eligibility:[],planningAttempts:[{id:'a',profileId:'planning',status:'QUEUED'}]};
+ const waits=await page('plan').render(context({'plan.list':[plan.workflow],'plan.progress':plan,'scheduler.status':{attempts:[{id:'a',reasons:[{code:'CLAUDE_NOT_AVAILABLE'}]}]}}));
+ assert.match(waits,/Planning waits to start/);assert.match(waits,/Claude Code is not ready/);assert.doesNotMatch(waits,/Planning is running/);
+ const config={...settingsData['project.get'],policy:{independentReview:true,requireOwnerAcceptance:false,allowHostWork:true}};
+ const changed=await page('settings').render(context({...settingsData,'project.get':config},{pendingMaterial:{policy:{independentReview:true,requireOwnerAcceptance:true,allowHostWork:true}},pendingTasks:['t']}));
+ assert.match(changed,/You accept every task yourself: no to yes/);assert.doesNotMatch(changed,/Work outside the container:/);
+});

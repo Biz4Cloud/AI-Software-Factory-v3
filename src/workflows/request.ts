@@ -51,7 +51,9 @@ export class WorkRequests {
    const scope=obj(t.scope);if(scope.writes!==undefined&&!Array.isArray(scope.writes))throw Error('scope.writes must be an array');
    for(const value of (scope.writes??[]) as unknown[]){const write=obj(value);if(!config.repositories.some(r=>r.id===write.repoId&&r.kind==='project'&&!!r.baseline))throw Error('Unknown or reference-only write repository, or missing approved baseline');}
    const reviewer=!!t.requiresReview||!!t.requiredDelivery||!!((scope.writes as unknown[]|undefined)?.length);
-   if(!config.profiles.some(p=>p.enabled&&(reviewer?p.role==='code-review':['code-review','test-qa'].includes(p.role))))throw Error('Configure an enabled '+(reviewer?'Code Review':'verification')+' profile');
+   const reviews=config.profiles.filter(p=>p.enabled&&(p.role==='code-review'||!reviewer&&p.role==='test-qa')),involved=[profile.id,...strings(t.contributingAgents,'contributingAgents')];
+   if(!reviews.length)throw Error('Configure an enabled '+(reviewer?'Code Review':'verification')+' profile');
+   if(reviews.every(p=>involved.includes(p.id)))throw Error('Task has no independent reviewer: every enabled '+(reviewer?'Code Review':'verification')+' profile may also help with it. Remove one from the contributing agents or enable another');
    return t;
   });
   return {solution:text(p.solution,'solution'),expectedOutcome:text(p.expectedOutcome,'expectedOutcome'),constraints:strings(p.constraints,'constraints'),rejectedAlternatives:strings(p.rejectedAlternatives,'rejectedAlternatives'),risks:strings(p.risks,'risks'),tasks};

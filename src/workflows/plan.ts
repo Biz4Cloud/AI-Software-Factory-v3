@@ -100,8 +100,11 @@ export class PlanWorkflow {
    }
    if(t.scope.writes.some(w=>!config.repositories.some(r=>r.id===w.repoId&&r.kind==='project'&&!!r.baseline)))throw Error(t.id+' has an invalid write repository or missing approved baseline');
    if(!t.parentId&&config.policy.requireOwnerAcceptance&&!t.humanAcceptance)throw Error(t.id+' requires owner acceptance under project policy; edit definition before approval');
-   if(t.requiresReview&&!config.profiles.some(p=>p.enabled&&p.role==='code-review'))throw Error(t.id+' requires an enabled Code Review profile');
-   if(!t.requiresReview&&!config.profiles.some(p=>p.enabled&&['test-qa','code-review'].includes(p.role)))throw Error(t.id+' requires an enabled verification profile');
+   // Whoever may work on the task or on its subtasks cannot review it independently.
+   const involved=new Set([t,...all.filter(c=>c.parentId===t.id&&c.status!=='CANCELLED')].flatMap(x=>[x.primaryAgent,...x.contributingAgents]));
+   const reviews=config.profiles.filter(p=>p.enabled&&(p.role==='code-review'||!t.requiresReview&&p.role==='test-qa'));
+   if(!reviews.length)throw Error(t.id+' requires an enabled '+(t.requiresReview?'Code Review':'verification')+' profile');
+   if(reviews.every(p=>involved.has(p.id)))throw Error(t.id+' has no independent reviewer: every enabled '+(t.requiresReview?'Code Review':'verification')+' profile may also help with it. Remove one from the contributing agents or enable another');
    if(t.executionMode==='DECOMPOSED'&&!selected.some(x=>x.parentId===t.id)&&!all.some(x=>x.parentId===t.id&&x.status!=='CANCELLED'&&x.approved))throw Error(t.id+' requires executable subtasks');
   }
  }

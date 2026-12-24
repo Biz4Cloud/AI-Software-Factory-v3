@@ -94,10 +94,11 @@ function activate(context){
    main.post({type:'refresh',text:stale});
   }finally{rendering=false;if(renderAgain){renderAgain=false;void refresh(true);}}
  }
- async function confirmDiscard(text='Discard unsaved changes?'){
+ /** `keep`: the edits are given up only when the command that follows has succeeded. */
+ async function confirmDiscard(text='Discard unsaved changes?',keep=false){
   if(!state.dirty)return true;
   if(await vscode.window.showWarningMessage(text,{modal:true},'Discard changes')!=='Discard changes')return false;
-  clean();return true;
+  if(!keep)clean();return true;
  }
  async function navigate(view,fields={}){
   if(!views.includes(view))return;
@@ -138,7 +139,7 @@ function activate(context){
   }
   if(busy){notify('Another command is still running, so this action was not applied. Try again when it finishes.',true);return;}
   if(msg.action==='refresh'||msg.action==='discard'){if(await confirmDiscard())await refresh(true);return;}
-  if(state.dirty&&(msg.values===undefined||msg.others)&&!await confirmDiscard(msg.others?'Other changes on this page are not saved and would be lost.':undefined))return;
+  if(state.dirty&&(msg.values===undefined||msg.others)&&!await confirmDiscard(msg.others?'Other changes on this page are not saved and would be lost.':undefined,true))return;
   setBusy(true);
   try{
    let handled=false;

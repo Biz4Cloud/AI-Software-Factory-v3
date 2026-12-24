@@ -87,3 +87,18 @@ test('worker line-ending default yields to the repository setting',async()=>{
   assert.equal(git('status','--porcelain'),'');
  }finally{rmSync(home,{recursive:true,force:true});}
 });
+
+test('a worker whose end Docker could not confirm is settled when Docker answers again, whatever its labels contain',async()=>{
+ const db=new DatabaseSync(':memory:'),home=mkdtempSync(join(tmpdir(),'factory-late-'));try{
+  const project=new ProjectConfigStore(db),runner=new DockerWorkerRunner(new ProcessSupervisor(db),project,new TaskMcp(new Scheduler(new Domain(db),project)),{dataHome:home,mcpUrl:'http://127.0.0.1/mcp'});
+  const owner=runner.owner,id='c'.repeat(64),calls=[];let up=false,exists=true;
+  runner.docker=async args=>{
+   if(!up)throw Error('daemon down');calls.push(args[1]);
+   if(args[1]==='ls')return exists?id:'';if(args[1]==='rm'){exists=false;return '';}
+   if(args[1]==='inspect')return JSON.stringify(id)+'\n'+JSON.stringify({'license':'MIT|Apache\nBSD','io.ai-software-factory.instance':owner,'io.ai-software-factory.attempt':'a'})+'\n'+JSON.stringify({Running:false,Status:'exited'});
+  };
+  db.prepare('INSERT INTO docker_attempts VALUES (?,?)').run('a',JSON.stringify({attemptId:'a',name:'n',owner,containerId:id,state:'RUNNING',sessionDir:home,endpoint:'npipe://x'}));
+  assert.equal((await runner.reconcile())[0].settled,false);assert.equal(runner.get('a').state,'BLOCKED');assert.equal(runner.unconfirmed(),true);
+  up=true;const [r]=await runner.reconcile(true);assert.equal(r.settled,true,r.reason);assert(calls.includes('rm'));assert.equal(runner.unconfirmed(),false);assert.deepEqual(await runner.reconcile(true),[]);
+ }finally{db.close();rmSync(home,{recursive:true,force:true});}
+});

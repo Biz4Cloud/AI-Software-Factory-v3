@@ -93,6 +93,8 @@ export class DockerWorkerRunner {
  private save(r:ContainerRecord){this.db.prepare('INSERT INTO docker_attempts VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(r.attemptId,JSON.stringify(r));}
  list():ContainerRecord[]{return this.db.prepare('SELECT body FROM docker_attempts ORDER BY rowid').all().map(r=>JSON.parse(String(r.body)));}
  get(id:string):ContainerRecord|undefined{const r=this.db.prepare('SELECT body FROM docker_attempts WHERE id=?').get(id);return r?JSON.parse(String(r.body)):undefined;}
+ /** Workers whose end could not be confirmed because Docker did not answer. */
+ unconfirmed(){return this.list().some(r=>r.state==='BLOCKED'&&!this.active.has(r.attemptId));}
  owns(id:string){return !!this.get(id);}
  status():DockerProbe{return this.capability??{available:false,reason:'Docker capability probe not yet performed'};}
  private async docker(args:string[],endpoint?:string,extraEnv:NodeJS.ProcessEnv={},timeout=10000){
@@ -146,8 +148,9 @@ export class DockerWorkerRunner {
   const ids=(await this.docker(['container','ls','-a','--no-trunc',...filters,'--format','{{.ID}}'],r.endpoint)).split('\n').filter(Boolean);
   if(!ids.length)return;
   if(ids.length!==1)throw Error('Container identity ambiguous');
-  const raw=await this.docker(['container','inspect','--format','{{json .Id}}|{{json .Config.Labels}}|{{json .State}}',ids[0]!],r.endpoint);
-  const [id,labels,state]=raw.split('|',3);
+  const raw=await this.docker(['container','inspect','--format','{{json .Id}}{{println}}{{json .Config.Labels}}{{println}}{{json .State}}',ids[0]!],r.endpoint);
+  // JSON never holds a raw line break, whatever the labels of the image contain.
+  const [id,labels,state]=raw.split(/\r?\n/);
   if(!id||!labels||!state)throw Error('Container inspect returned unexpected shape');
   const identity=JSON.parse(id) as string, tags=JSON.parse(labels) as Record<string,string>,s=object(JSON.parse(state));
   if(tags?.[ownershipKey]!==r.owner||tags?.[attemptKey]!==r.attemptId||r.containerId&&r.containerId!==identity)throw Error('Container ownership mismatch; refusing stop/remove');
@@ -259,9 +262,9 @@ export class DockerWorkerRunner {
  async stop(id:string,reason:string):Promise<ProcessResult>{const a=this.active.get(id);if(!a)throw Error('No active worker attempt');return a.stop(reason);}
  async stopAll(reason:string){return Promise.all([...this.active.values()].map(a=>a.stop(reason)));}
  /** Docker record owns workspace writer until daemon confirms absence/removal; CLI PID alone is not sufficient. */
- async reconcile():Promise<ProcessResult[]>{
+ async reconcile(blockedOnly=false):Promise<ProcessResult[]>{
   const out:ProcessResult[]=[];
-  for(const r of this.list().filter(x=>x.state!=='EXITED'&&!this.active.has(x.attemptId))){
+  for(const r of this.list().filter(x=>(blockedOnly?x.state==='BLOCKED':x.state!=='EXITED')&&!this.active.has(x.attemptId))){
    const c=await this.cleanup(r);r.state=c.settled?'EXITED':'BLOCKED';r.reason=c.reason??'Recovered interrupted worker; container absent or removed';r.outcome='FAILED';if(c.settled)r.endedAt=now();this.save(r);
    await rm(join(r.sessionDir,'input'),{recursive:true,force:true}).catch(()=>{});
    out.push({attemptId:r.attemptId,settled:c.settled,outcome:'FAILED',reason:r.reason,code:null,signal:null});

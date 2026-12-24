@@ -24,7 +24,8 @@ async function render(ctx){
  if(approvable&&undecided.length&&accepted(plan.tasks))html+=banner('wait','check','Everything approved so far is delivered','<p>Approve the next tasks below to continue, or finish the plan without them.</p>',act('Finish without the rest',{action:'finishPlan',planId:w.id,count:undecided.length}),'next');
  if(approvable)for(const t of plan.tasks.filter(t=>t.status==='CANCELLED'&&t.approved&&!t.parentId))html+=banner('block','cross',t.title+' is cancelled but still required','<p>The plan cannot finish until you remove this task from its scope.</p>',act('Remove from the plan',{action:'removeTask',taskId:t.id}),'required '+t.id);
  const planning=plan.planningAttempts.filter(a=>['QUEUED','RUNNING'].includes(a.status));
- if(planning.length)html+=banner('queue','clock','Planning is running','<p>It reads the plan and proposes task definitions. '+duration(planning[0].startedAt)+'</p>',act('Open log',open('agents',{attemptId:planning[0].id})),'planning');
+ const queued=planning.length&&!planning[0].startedAt?(await ctx.command('scheduler.status')).attempts.find(a=>a.id===planning[0].id)?.reasons:undefined;
+ if(planning.length)html+=banner('queue','clock',planning[0].startedAt?'Planning is running':'Planning waits to start','<p>'+(planning[0].startedAt?'It reads the plan and proposes task definitions. '+duration(planning[0].startedAt):reasons(queued,titles)||'It starts as soon as possible.')+'</p>',act('Open log',open('agents',{attemptId:planning[0].id})),'planning');
  const unassigned={id:undefined,title:plan.phases.length?'Tasks without a phase':'Tasks'},groups=[...plan.phases,unassigned];
  for(const phase of groups){
   const top=plan.tasks.filter(t=>t.phaseId===phase.id&&!t.parentId&&(t.approved||t.status==='CANCELLED'));

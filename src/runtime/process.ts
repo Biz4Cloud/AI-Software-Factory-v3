@@ -91,7 +91,10 @@ export class ProcessSupervisor {
   if(!Number.isSafeInteger(spec.deadlineMs)||spec.deadlineMs<=0||spec.deadlineMs>2147483647)throw Error('Unsupported process deadline');
   const r:ProcessRecord={attemptId:spec.attemptId,executable:spec.executable,cwd:spec.cwd,metadata:spec.metadata,state:'STARTING',requestedAt:now()};
   this.save(r); // persist before launching
-  const sanitize=(line:string)=>{for(const secret of spec.redact??[])if(secret)line=line.split(secret).join('[REDACTED]');return line;};
+  // Inside JSON output a value is escaped, and escaped once more when a tool result carries JSON itself.
+  const escaped=(s:string)=>JSON.stringify(s).slice(1,-1);
+  const secrets=[...new Set((spec.redact??[]).filter(Boolean).flatMap(s=>[s,escaped(s),escaped(escaped(s))]))].sort((a,b)=>b.length-a.length);
+  const sanitize=(line:string)=>{for(const secret of secrets)line=line.split(secret).join('[REDACTED]');return line;};
   const launchTicks=tickNow(); // taken before spawn so it never post-dates the child's creation time
   let child:ChildProcess;
   const job=spec.contain&&process.platform==='win32';
@@ -144,10 +147,10 @@ export class ProcessSupervisor {
    stream?.setEncoding('utf8');
    const emit=(line:string)=>{
     if(!line.trim()||r.state==='EXITED'||r.state==='BLOCKED')return;
-    const clean=sanitize(line);
-    try{const info=spec.onLine?.(kind,clean);if(info?.sessionRef)r.providerSessionRef=info.sessionRef;if(info?.providerError)providerError=info.providerError;if(info?.meaningful)r.lastActivityAt=now();}
+    // The provider's own events are read as they came: a short secret could otherwise break them. Only the redacted line is stored.
+    try{const info=spec.onLine?.(kind,line);if(info?.sessionRef)r.providerSessionRef=info.sessionRef;if(info?.providerError)providerError=info.providerError;if(info?.meaningful)r.lastActivityAt=now();}
     catch{/* diagnostic parsing is not process success/failure */}
-    this.log(r,kind,clean);
+    this.log(r,kind,sanitize(line));
    };
    stream?.on('data',(chunk:string)=>{
     pending+=chunk;

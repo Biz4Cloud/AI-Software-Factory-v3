@@ -1,7 +1,7 @@
 /* Runs inside the Factory webview. The host sends complete view content; only the parts that differ are changed. */
 const vscode=acquireVsCodeApi();
 const main=document.querySelector('main'),byId=id=>document.getElementById(id);
-let dirty=false,view=null,memory={},held=null,reveal=null;
+let dirty=false,view=null,memory={},held=null,reveal=null,tabbed=null;
 const scrolls={},followed=new WeakSet();
 const tell=msg=>{if(msg.action==='dirty')dirty=true;vscode.postMessage(msg);};
 function show(text,error){const n=byId('notice');if(n.textContent!==text)n.textContent=text;n.className=error?'error':'';}
@@ -57,6 +57,12 @@ function restoreSections(){
  for(const {node,key} of sections())if(key in open&&node.open!==open[key])node.open=open[key];
 }
 function refocus(node){if(node&&node!==document.activeElement&&node!==document.body&&node.isConnected)node.focus({preventScroll:true});}
+/** The content of a tab arrives after the tab bar was replaced or while the page is inert: its current tab gets the focus back. */
+function focusTab(){
+ if(!tabbed||view===null||main.inert||document.activeElement!==document.body)return;
+ const bar=[...main.querySelectorAll('.tabs')].find(n=>n.getAttribute('aria-label')===tabbed),tab=bar?.querySelector('[aria-current]');
+ if(tab){tab.focus({preventScroll:true});tabbed=null;}
+}
 function update(next,body){
  const same=next===view,focus=document.activeElement;
  // A log that is read at its end keeps following it.
@@ -67,6 +73,7 @@ function update(next,body){
  resetFields();restoreSections();
  for(const n of main.querySelectorAll('[data-follow]'))if(ends.has(n)||!followed.has(n)){followed.add(n);n.scrollTop=n.scrollHeight;}
  if(same)refocus(focus);else scrollTo(0,scrolls[view]||0);
+ focusTab();
 }
 const status=text=>{const n=byId('refresh');if(n&&text!==undefined)n.textContent=text;};
 
@@ -83,7 +90,7 @@ document.addEventListener('click',e=>{
  if(add){const group=add.closest('[data-rows]');group.querySelector('[data-row-list]').append(group.querySelector('template').content.cloneNode(true));edited(add.closest('form'));return;}
  if(remove){const form=remove.closest('form');remove.closest('[data-row]').remove();edited(form);return;}
  const b=e.target.closest('button[data-message]');if(!b||b.disabled)return;
- const {reveal:to,...message}=JSON.parse(b.dataset.message);reveal=to||null;tell(message);
+ const {reveal:to,...message}=JSON.parse(b.dataset.message);reveal=to||null;tabbed=b.closest('.tabs')?.getAttribute('aria-label')||null;tell(message);
 });
 const edited=form=>{form.dataset.dirty='';tell({action:'dirty'});};
 for(const type of ['input','change'])document.addEventListener(type,e=>{const form=e.target.closest('form');if(form)edited(form);});
@@ -123,7 +130,7 @@ window.addEventListener('message',({data:m})=>{
   // An inert element loses the focus; give it back when the command has finished.
   if(m.busy)held=document.activeElement;
   main.inert=m.busy;byId('busy').textContent=m.busy?'Working…':'';
-  if(!m.busy){if(document.activeElement===document.body)refocus(held);held=null;}
+  if(!m.busy){if(document.activeElement===document.body)refocus(held);held=null;focusTab();}
  }
  if(m.type==='clean'){dirty=false;for(const f of document.querySelectorAll('form[data-dirty]'))delete f.dataset.dirty;}
  if(m.type==='memory')memory=m.memory;

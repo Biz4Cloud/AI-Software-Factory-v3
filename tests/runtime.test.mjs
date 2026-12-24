@@ -8,6 +8,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
+import { portFor } from '../dist/engine/home.js';
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../dist/cli/main.js', import.meta.url));
 test('runtime owns persistence, responds and survives restart', async () => {
@@ -48,4 +49,9 @@ test('domain command survives actual runtime restart', async () => {
     assert.deepEqual((await command('scheduler.status',{})).reservations,[]);
     await assert.rejects(run('command','attempt.start','--json','{"id":"unknown"}'), e=>/engine-supervised/.test(e.stdout));
   } finally { await run('runtime','stop').catch(()=>{}); await rm(home,{recursive:true,force:true}); }
+});
+
+test('no data home gets a port that Windows may have reserved', () => {
+  const ports = Array.from({ length: 3000 }, (_, i) => portFor('C:/home/' + i));
+  assert(ports.every(p => p >= 20000 && p < 49152));
 });

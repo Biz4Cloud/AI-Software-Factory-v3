@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { listTemplates, profileFromTemplate, STARTER_SKILLS, templateFor, type AgentProfile, type Role } from '../agents/profiles.js';
 
 export interface RepositoryConfig {
@@ -275,7 +275,9 @@ export class ProjectConfigStore {
     const config=this.get(); const issues:ConfigurationIssue[]=[];
     if(!config.repositories.some(r=>r.kind==='project')) issues.push({code:'PROJECT_REPOSITORY_REQUIRED',message:'Configure at least one project repository'});
     for(const r of config.repositories){
-      try { if(!statSync(r.path).isDirectory()) throw new Error('not a directory'); } catch { issues.push({code:'REPOSITORY_UNAVAILABLE',message:'Repository directory is unavailable',subject:r.id}); }
+      try { if(!statSync(r.path).isDirectory()) throw new Error('not a directory'); } catch { issues.push({code:'REPOSITORY_UNAVAILABLE',message:'Repository directory is unavailable',subject:r.id}); continue; }
+      // Git reports changes from its top folder; a subfolder would never match its own changes.
+      if(r.kind==='project'&&!existsSync(join(r.path,'.git'))) issues.push({code:'REPOSITORY_NOT_TOP_FOLDER',message:'This folder is not the top folder of a Git repository. Choose the top folder and limit the work with task paths',subject:r.id});
       if(!r.baseline) issues.push({code:'BASELINE_REQUIRED',message:'Provide an approved source baseline',subject:r.id});
       if(r.kind==='project'&&r.git.autoPush&&(!r.git.remote||!r.git.branch)) issues.push({code:'GIT_TARGET_REQUIRED',message:'Configure the approved remote and branch or disable automatic push',subject:r.id});
     }

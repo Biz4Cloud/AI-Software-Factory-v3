@@ -20,12 +20,13 @@ async function render(ctx){
  const slot=a=>{const tone=a.kind==='verification'?'review':isSlot(a)?'build':'teal';return press('<span class="title"><span>'+icon(tone==='review'?'eye':tone==='teal'?'plan':'play',16)+esc(agent(a).name)+'</span><span class="mono">'+duration(a.startedAt)+'</span></span><strong>'+esc(work(a))+'</strong><span>'+esc(words.kind(a.kind))+(isSlot(a)?'':', uses no slot')+'</span>',pickRun(a),'work slot '+tone);};
  let html='<div class="slots">'+[...slots,...active.filter(a=>!isSlot(a))].map(slot).join('')+Array.from({length:Math.min(Math.max(0,capacity-slots.length),12)},(_,i)=>'<div class="free" data-key="free '+i+'">Free slot</div>').join('')+'</div>';
 
- for(const i of scheduler.issues)html+=i.status==='BLOCKED'?banner('block','cross',i.description,'<p>'+esc([titles.get(i.taskId),i.reason||'The coordinator could not resolve this.'].filter(Boolean).join(': '))+'</p>'+details('Try again',form({action:'retryIssue',id:i.id},field('Why should it be tried again?','reason'),'Try again'))+details('Details',json(i)),'','issue '+i.id):
+ const over=(list,id)=>['COMPLETED','CANCELLED'].includes(list.find(x=>x.id===id)?.status);
+ for(const i of scheduler.issues.filter(i=>i.status!=='RESOLVED'&&!over(tasks,i.taskId)&&!over(workflows,i.workflowId)))html+=i.status==='BLOCKED'?banner('block','cross',i.description,'<p>'+esc([titles.get(i.taskId),i.reason||'The coordinator could not resolve this.'].filter(Boolean).join(': '))+'</p>'+details('Answer it yourself',form({action:'resolveIssue',id:i.id},field('Your answer','resolution','',{multiline:true}),'Settle this'))+(i.retryable===false?'':details('Try again',form({action:'retryIssue',id:i.id},field('Why should it be tried again?','reason'),'Try again')))+details('Details',json(i)),'','issue '+i.id):
   banner('queue','clock',i.description,'<p>'+esc([titles.get(i.taskId),'The coordinator is working on this ('+words.plain(i.status).toLowerCase()+').'].filter(Boolean).join(': '))+'</p>'+details('Details',json(i)),'','issue '+i.id);
 
  if(selected){
   const p=byId.get(selected.id),c=byContainer.get(selected.id),who=agent(selected),s=selected.status;
-  const [reports,logs]=await Promise.all([ctx.command('scheduler.reports',{attemptId:selected.id}),ctx.command('session.logs',{id:selected.id})]);
+  const [full,reports,logs]=await Promise.all([ctx.command('session.get',{id:selected.id}),ctx.command('scheduler.reports',{attemptId:selected.id}),ctx.command('session.logs',{id:selected.id})]);
   const raw=ctx.state.rawLog===selected.id,shown=raw?logs.map((l,i)=>({key:'raw '+(l.seq??i),at:l.at,text:l.line,tone:l.stream==='stderr'?'wait':''})):readable(logs);
   const said=reports.filter(r=>r.content?.message).at(-1),reason=selected.reason||p?.reason||c?.reason;
   html+=card(work(selected)+', '+who.name,(s==='QUEUED'&&waiting.get(selected.id)?.length?'<p>'+reasons(waiting.get(selected.id),titles)+'</p>':reason?'<p>'+esc(reason)+'</p>':'')+(said?'<p class="pre">'+esc(said.content.message)+'</p>':'')+
@@ -33,7 +34,7 @@ async function render(ctx){
    (s==='QUEUED'?form({action:'cancelQueued',id:selected.id},field('Why should this run not start?','reason'),'Cancel this run'):'')+
    (['FAILED','CANCELLED'].includes(s)&&['implementation','verification','assistance'].includes(selected.kind)||again(selected)?form({action:'retryAttempt',id:selected.id},field('Why should it run again?','reason'),'Run again'):'')+
    details('Times and identity',facts([['Kind',esc(words.kind(selected.kind))],['Model',esc(who.model||'Not recorded')],['Queued',esc(when(selected.createdAt))],['Started',esc(when(selected.startedAt)||'Not started')],['Ended',esc(when(selected.endedAt)||(selected.startedAt?'Still running':'Not started'))],['Last activity',esc(when(p?.lastActivityAt)||'Not recorded')],['Last output',esc(when(p?.lastOutputAt)||'Not recorded')],['Run ID','<span class="mono">'+esc(selected.id)+'</span>']]),'times')+
-   details('What the agent was given',json(p?.metadata||c?.metadata||'Not recorded'),'input')+details('Reports from the agent',json(reports),'reports'),
+   details('What the agent was given',json(full?.process?.metadata||full?.container?.metadata||'Not recorded'),'input')+details('Reports from the agent',json(reports),'reports'),
    {key:'run',right:'<div class="actions">'+tag(s)+muted(selected.startedAt?duration(selected.startedAt,selected.endedAt):'')+(selected.taskId?act('Open task',open('task',{taskId:selected.taskId})):'')+act('Copy diagnostics',{action:'copyDiagnostics',id:selected.id})+(s==='RUNNING'?act('Interrupt',{action:'interruptAttempt',id:selected.id},{kind:'danger',icon:'stop'}):'')+act('Close',open('agents',{attemptId:''}),{kind:'ghost'})+'</div>'});
  }
  const shown=attempts.filter(a=>filter==='All'||a.status===filter.toUpperCase()).reverse(),count=f=>f==='All'?attempts.length:attempts.filter(a=>a.status===f.toUpperCase()).length;
@@ -49,9 +50,10 @@ async function handle(ctx,m){
  case 'cancelQueued':await ctx.command('scheduler.cancelQueued',{id:m.id,reason:m.values.reason});return true;
  case 'retryAttempt':await ctx.command('scheduler.retryAttempt',{id:m.id,reason:m.values.reason});return true;
  case 'retryIssue':await ctx.command('scheduler.retryIssue',{id:m.id,reason:m.values.reason});return true;
+ case 'resolveIssue':{const resolution=String(m.values.resolution||'').trim();if(!resolution)throw Error('Write your answer first.');await ctx.command('scheduler.resolveIssue',{id:m.id,resolution});return true;}
  case 'copyDiagnostics':{
- const [a,all,logs]=await Promise.all([ctx.command('attempt.get',{id:m.id}),ctx.command('session.list'),ctx.command('session.logs',{id:m.id})]);
- await ctx.vscode.env.clipboard.writeText(JSON.stringify({attempt:a,process:all.find(x=>x.attemptId===m.id),logs},null,2));void ctx.vscode.window.showInformationMessage('Diagnostics copied.');return true;
+ const [a,session,logs]=await Promise.all([ctx.command('attempt.get',{id:m.id}),ctx.command('session.get',{id:m.id}),ctx.command('session.logs',{id:m.id})]);
+ await ctx.vscode.env.clipboard.writeText(JSON.stringify({attempt:a,process:session.process,container:session.container,logs},null,2));void ctx.vscode.window.showInformationMessage('Diagnostics copied.');return true;
  }
  default:return false;
  }

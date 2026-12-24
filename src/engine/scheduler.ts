@@ -6,7 +6,7 @@ import { Reservations, conflicting, normalizePath, type Reservation, type WriteP
 type Obj = Record<string, unknown>;
 type Waiting = { code: string; detail?: string };
 type Intent = Omit<Reservation, 'attemptId'> & { context?: unknown; desiredResult?: string; issueId?: string; continuation?: unknown };
-type SemanticIssue = { id: string; workflowId:string; taskId?:string; category:string; description:string; status:'PENDING'|'RESOLVED'|'BLOCKED'; attemptId?:string; /** The run that reported it. */ source?:string; tries:number; resolution?:unknown; reason?:string };
+type SemanticIssue = { id: string; workflowId:string; taskId?:string; category:string; description:string; status:'PENDING'|'RESOLVED'|'BLOCKED'; attemptId?:string; /** The run that reported it. */ source?:string; tries:number; resolution?:unknown; /** Set when the owner settled it instead of the coordinator. */ resolvedBy?:'owner'; reason?:string };
 type Report = { id:string; attemptId:string; workflowId:string; taskId?:string; action:string; content:Obj; createdAt:string };
 const object=(v:unknown):Obj=>{ if(!v||typeof v!=='object'||Array.isArray(v))throw Error('Expected object');return v as Obj; };
 const str=(v:unknown,k:string)=>{if(typeof v!=='string'||!v.trim()) throw Error(k+' is required'); return v;};
@@ -102,9 +102,23 @@ export class Scheduler {
     reasons.push(...this.domain.eligibility(t.id).reasons.filter(r=>['APPROVAL_REQUIRED','WORKFLOW_NOT_ACTIVE','DEPENDENCY','OWNER_DECISION','PARENT_TERMINAL','PARENT_APPROVAL_REQUIRED'].includes(r.code)));
    }
   }
-  try{const i=this.intent(a);for(const hit of conflicting({attemptId:a.id,...i},this.reservations.list()))reasons.push({code:'RESOURCE_CONFLICT',detail:hit.attemptId+': '+hit.subject});}
+  try{const i=this.intent(a);if(isWriting(a)&&a.taskId)for(const hit of this.reviewed(this.domain.get<Task>('task',a.taskId),i.writes))reasons.push({code:'REVIEW_CONFLICT',detail:hit.taskId});
+   for(const hit of conflicting({attemptId:a.id,...i},this.reservations.list()))reasons.push({code:'RESOURCE_CONFLICT',detail:hit.attemptId+': '+hit.subject});}
   catch(e){reasons.push({code:'INVALID_INTENT',detail:String(e)});}
   return reasons;
+ }
+ /** A submitted change is reviewed as it lies in the shared folder, so nobody else may write its files until it is accepted. */
+ private reviewed(task:Task|undefined,writes:WritePath[]):{taskId:string;subject:string}[]{
+  if(!task||!writes.length)return [];
+  const all=new Map(this.domain.list<Task>('task').map(t=>[t.id,t])),live=new Set(this.domain.list<Workflow>('workflow').filter(w=>w.status==='ACTIVE'||w.status==='PAUSED').map(w=>w.id));
+  const own=new Set([task.id,task.parentId]);
+  // A result that itself waits for this task cannot be accepted first; holding this task back would stop both.
+  const waitsForThis=(id:string,seen=new Set<string>()):boolean=>{
+   if(own.has(id))return true;if(seen.has(id))return false;seen.add(id);const t=all.get(id);
+   return !!t&&[...t.dependencies,...(t.parentId?all.get(t.parentId)?.dependencies??[]:[])].some(d=>waitsForThis(d,seen));
+  };
+  return [...all.values()].filter(t=>t.status==='IN_REVIEW'&&live.has(t.workflowId)&&!own.has(t.id)&&t.parentId!==task.id&&t.scope.writes.length&&!waitsForThis(t.id))
+   .flatMap(t=>conflicting({attemptId:'',writes,resources:[]},[{attemptId:t.id,writes:t.scope.writes,resources:[]}]).slice(0,1).map(c=>({taskId:t.id,subject:c.subject})));
  }
  /** Returns newly admitted attempts; caller immediately starts supervised processes. */
  admit():Attempt[]{
@@ -133,7 +147,9 @@ export class Scheduler {
    issue.status='BLOCKED';issue.reason=reason??'Coordinator exited without recording issue resolution';this.store('scheduler_issues',issue.id,issue);
   }
   if(a.taskId&&outcome==='SUCCEEDED'){
-   const staged=this.reports(a.id).filter(r=>['submit','review','check'].includes(r.action));
+   // An agent may correct what it handed in while it still runs: only its last word on each subject counts.
+   const subject=(r:Report)=>r.action==='check'?'check '+String(r.content.criterionId):r.action;
+   const staged=this.reports(a.id).filter((r,i,all)=>['submit','review','check'].includes(r.action)&&!all.slice(i+1).some(x=>subject(x)===subject(r)));
    for(const r of staged){
     try{
      if(r.action==='submit'){
@@ -160,14 +176,16 @@ export class Scheduler {
   const profile=this.project.getProfile(a.profileId);
   if(added.writes.length&&(!isWriting(a)||!['development','devops'].includes(profile.role)))throw Error('Non-writing attempt cannot reserve source writes');
   const next:Intent={...prior,writes:[...new Map([...prior.writes,...added.writes].map(w=>[w.repoId+':'+normalizePath(w.path),w])).values()],resources:[...new Set([...prior.resources,...added.resources])]};
-  const conflicts=this.reservations.acquire({attemptId:a.id,...next});
+  const inReview=this.reviewed(task,added.writes).map(c=>({attemptId:'review of task '+c.taskId,subject:c.subject}));
+  const conflicts=inReview.length?inReview:this.reservations.acquire({attemptId:a.id,...next});
   if(conflicts.length)return {acquired:false,conflicts};
   this.store('scheduler_intents',a.id,next);
   return {acquired:true,intent:next};
  }
  requestAssistance(a:Attempt,raw:unknown):Attempt {
   if(a.status!=='RUNNING'||!isWriting(a)||!a.taskId)throw Error('Active implementation/assistance required');
-  const p=object(raw);
+  const p=object(raw),task=this.domain.get<Task>('task',a.taskId),helper=str(p.profileId,'profileId');
+  for(const t of [task,...(task.parentId?[this.domain.get<Task>('task',task.parentId)]:[])])if(this.reviewer(t)&&!this.reviewer(t,helper))throw Error('Profile '+helper+' is the last one that can still review this task independently; request another specialist');
   return this.queue({workflowId:a.workflowId,taskId:a.taskId,profileId:str(p.profileId,'profileId'),kind:'assistance',requesterAttemptId:a.id,intent:{writes:p.writes??[],resources:p.resources??[],context:p.context,desiredResult:str(p.desiredResult,'desiredResult')}});
  }
  issue(a:Attempt,raw:unknown):SemanticIssue{
@@ -208,6 +226,17 @@ export class Scheduler {
   const events=(this.domain.execute('event.list',{workflowId:t.workflowId,taskId:t.id}) as {name:string}[]).map(e=>e.name),since=events.slice(events.lastIndexOf('task.submitted')+1);
   return since.includes('task.reopened')&&!since.some(n=>['task.edited','task.configurationRevalidated','task.revalidated','task.invalidated'].includes(n));
  }
+ /** The enabled profile that checks this task: it must not have worked on it. `also` is a profile that is about to. */
+ private reviewer(t:Task,also?:string){
+  const used=new Set(this.domain.list<Attempt>('attempt',{workflowId:t.workflowId}).filter(a=>a.taskId&&isWriting(a)&&(a.startedAt||active(a))&&(a.taskId===t.id||this.domain.get<Task>('task',a.taskId).parentId===t.id)).map(a=>a.profileId));
+  if(also)used.add(also);
+  const free=this.project.listProfiles().filter(p=>p.enabled&&!used.has(p.id));
+  return free.find(p=>p.role===(t.requiresReview?'code-review':'test-qa'))??(t.requiresReview?undefined:free.find(p=>p.role==='code-review'));
+ }
+ /** Verifications of the current submission. One that only the stop of the runtime ended does not count: it is started again. */
+ private verifications(t:Task,attempts=this.domain.list<Attempt>('attempt',{taskId:t.id})){
+  return attempts.filter(a=>a.kind==='verification'&&a.submissionId===t.submissionId&&!(a.status==='CANCELLED'&&a.reason==='Runtime stop'));
+ }
  /** Queue only unresolved semantic work and first eligible primary attempts. Explicit retries are separate. */
  schedule():Attempt[]{
   for(const w of this.domain.list<Workflow>('workflow').filter(x=>x.status==='ACTIVE')){
@@ -223,10 +252,8 @@ export class Scheduler {
     const checks=this.domain.list<Check>('check',{taskId:t.id}).filter(c=>c.submissionId===sub.id);
     const review=this.domain.list<Review>('review',{taskId:t.id}).filter(r=>r.submissionId===sub.id).at(-1);
     if(t.acceptanceCriteria.every(c=>checks.filter(x=>x.criterionId===c.id).at(-1)?.result==='PASS')&&(!t.requiresReview||review?.result==='PASS'))continue;
-    if(this.domain.list<Attempt>('attempt',{taskId:t.id}).some(a=>a.kind==='verification'&&a.submissionId===sub.id))continue;
-    const implemented=new Set(this.domain.list<Attempt>('attempt',{workflowId:t.workflowId}).filter(a=>a.taskId&&(a.taskId===t.id||this.domain.get<Task>('task',a.taskId).parentId===t.id)&&['implementation','assistance'].includes(a.kind)).map(a=>a.profileId));
-    const profiles=this.project.listProfiles().filter(p=>p.enabled&&!implemented.has(p.id));
-    const chosen=profiles.find(p=>p.role===(t.requiresReview?'code-review':'test-qa'))??(!t.requiresReview?profiles.find(p=>p.role==='code-review'):undefined);
+    if(this.verifications(t).length)continue;
+    const chosen=this.reviewer(t);
     if(chosen&&!this.blockingIssues(t).length)try{this.queue({workflowId:w.id,taskId:t.id,profileId:chosen.id,kind:'verification'});}catch{/* status remains actionable */}
    }
    for(const t of this.domain.list<Task>('task',{workflowId:w.id})){
@@ -262,11 +289,21 @@ export class Scheduler {
   if(!i||i.attemptId!==a.id||a.kind!=='coordination'||a.status!=='RUNNING'||i.status!=='PENDING')throw Error('Not assigned pending issue');
   i.resolution=str(p.resolution,'resolution');i.status='RESOLVED';this.store('scheduler_issues',i.id,i);return i;
  }
+ private canRetryIssue(i:SemanticIssue){
+  const profile=this.project.listProfiles().find(p=>p.enabled&&p.role==='coordinator');
+  return i.status==='BLOCKED'&&!!profile&&i.tries<1+Math.min(profile.limits.maxRetries,this.project.get().execution.maxRetries);
+ }
+ /** The owner answers what the coordinator could not; the affected work continues with this answer. */
+ private settleIssue(id:string,resolution:string){
+  const i=this.read<SemanticIssue>('scheduler_issues',id);
+  if(!i||i.status==='RESOLVED')throw Error('Open issue required');
+  if(i.status==='PENDING'&&i.attemptId&&active(this.domain.get<Attempt>('attempt',i.attemptId)))throw Error('The coordinator is working on this issue; wait for its result or stop its run first');
+  i.resolution=resolution;i.status='RESOLVED';i.resolvedBy='owner';delete i.reason;this.store('scheduler_issues',i.id,i);return i;
+ }
  retryIssue(id:string,reason:string){
   const i=this.read<SemanticIssue>('scheduler_issues',id);
   if(!i||i.status!=='BLOCKED')throw Error('Blocked issue required');
-  const profile=this.project.listProfiles().find(p=>p.enabled&&p.role==='coordinator');
-  if(!profile||i.tries>=1+Math.min(profile.limits.maxRetries,this.project.get().execution.maxRetries))throw Error('Coordinator retry limit reached; operator resolution required');
+  if(!this.canRetryIssue(i))throw Error('Coordinator retry limit reached; operator resolution required');
   i.reason=str(reason,'retry reason');i.status='PENDING';delete i.attemptId;this.store('scheduler_issues',i.id,i);return i;
  }
  /** Every required check and the review have passed for the current submission. */
@@ -284,18 +321,18 @@ export class Scheduler {
  /** The one verification of a submission has ended without the required checks or review: nothing else will continue it. */
  private incompleteVerification(t:Task,attempts:Attempt[]):string|undefined{
   if(t.status!=='IN_REVIEW'||!t.submissionId)return;
-  const verification=attempts.filter(a=>a.kind==='verification'&&a.submissionId===t.submissionId);
+  const verification=this.verifications(t,attempts);
   if(!verification.length||verification.some(active))return;
   if(this.verified(t))return;
   const refused=this.reports(verification.at(-1)!.id).findLast(r=>r.action==='result.blocked')?.content.message;
-  return (refused?String(refused)+'. ':'')+'Verification ended without the required result; request a targeted correction';
+  return (refused?String(refused)+'. ':'')+'Verification ended without the required result; run it again or request a targeted correction';
  }
  taskWaiting(t:Task){
   const eligibility=this.domain.eligibility(t.id);
   if(eligibility.state==='TERMINAL')return eligibility;
   const attempts=this.domain.list<Attempt>('attempt',{taskId:t.id});
   const queued=attempts.filter(a=>a.status==='QUEUED');
-  const blockers=this.taskBlockers?.(t)??[],stopped=blockers.some(r=>r.code.startsWith('DELIVERY_'));
+  const blockers=this.taskBlockers?.(t)??[],stopped=blockers.some(r=>r.code.startsWith('DELIVERY_')||r.code==='UNEXPECTED_CHANGES');
   // A stopped capture or delivery explains itself; "waits for the review" would be wrong beside it.
   const own=eligibility.reasons.flatMap(r=>r.code!=='AWAITING_VERIFICATION'?[r]:stopped||!t.submissionId?[]:[{code:this.reviewStage(t)}]);
   const reasons:Waiting[]=[...own,...queued.flatMap(a=>this.waiting(a)),...blockers];
@@ -305,19 +342,20 @@ export class Scheduler {
   }
   for(const issue of this.blockingIssues(t))reasons.push({code:'SEMANTIC_ISSUE',detail:issue.id});
   const incomplete=this.incompleteVerification(t,attempts);if(incomplete)reasons.push({code:'VERIFICATION_INCOMPLETE',detail:incomplete});
+  if(own.some(r=>r.code==='AWAITING_VERIFICATION')&&!this.verifications(t,attempts).length&&!this.reviewer(t))reasons.push({code:'NO_INDEPENDENT_REVIEWER'});
   if(eligibility.state==='READY'){
    try {this.project.snapshotProfile(t.primaryAgent);}catch(e){reasons.push({code:'PROFILE_UNAVAILABLE',detail:String(e)});}
    if(attempts.some(a=>a.kind==='implementation')&&!attempts.some(a=>a.kind==='implementation'&&active(a)))reasons.push({code:'CONTINUATION_REQUIRED',detail:'Prior attempt settled without submission or re-admission'});
   }
-  return {...eligibility,state:reasons.some(r=>r.code==='PROFILE_UNAVAILABLE'||r.code==='VERIFICATION_INCOMPLETE'||r.code==='CONTINUATION_REQUIRED'||r.code==='SUBTASK_CORRECTION_REQUIRED'||r.code==='DELIVERY_BLOCKED'||r.code==='HOST_WORK_NOT_AUTHORIZED'||r.code==='SEMANTIC_ISSUE'||r.code==='CLAUDE_NOT_AVAILABLE'||r.code==='DOCKER_RUNNER_NOT_AVAILABLE'||r.code==='EXTERNAL_UNKNOWN'||r.code==='EXTERNAL_FAILED')?'BLOCKED':(eligibility.state==='READY'&&reasons.length||reasons.some(r=>r.code==='EXTERNAL_WAIT')&&!attempts.some(a=>a.status==='RUNNING'))?'WAITING':eligibility.state,reasons};
+  return {...eligibility,state:reasons.some(r=>r.code==='PROFILE_UNAVAILABLE'||r.code==='VERIFICATION_INCOMPLETE'||r.code==='CONTINUATION_REQUIRED'||r.code==='SUBTASK_CORRECTION_REQUIRED'||r.code==='DELIVERY_BLOCKED'||r.code==='UNEXPECTED_CHANGES'||r.code==='NO_INDEPENDENT_REVIEWER'||r.code==='HOST_WORK_NOT_AUTHORIZED'||r.code==='SEMANTIC_ISSUE'||r.code==='CLAUDE_NOT_AVAILABLE'||r.code==='DOCKER_RUNNER_NOT_AVAILABLE'||r.code==='EXTERNAL_UNKNOWN'||r.code==='EXTERNAL_FAILED')?'BLOCKED':(eligibility.state==='READY'&&reasons.length||reasons.some(r=>r.code==='EXTERNAL_WAIT')&&!attempts.some(a=>a.status==='RUNNING'))?'WAITING':eligibility.state,reasons};
  }
  dispatch(command:string,raw:unknown={}):unknown{
   const p=object(raw);
   switch(command){
    case 'scheduler.queue':return this.queue(p);
    case 'scheduler.cancelQueued':{const id=str(p.id,'attempt id');if(this.domain.get<Attempt>('attempt',id).status!=='QUEUED')throw Error('Only a queued attempt can be cancelled without process settlement');return this.settle(id,'CANCELLED',str(p.reason,'reason'));}
-   case 'scheduler.status':return {attempts:this.domain.list<Attempt>('attempt').filter(a=>a.status==='QUEUED').map(a=>({id:a.id,reasons:this.waiting(a)})),tasks:this.domain.list<Task>('task').map(t=>this.taskWaiting(t)),reservations:this.reservations.list(),issues:this.issues()};
-   case 'scheduler.reports':return this.reports(typeof p.attemptId==='string'?p.attemptId:undefined);
+   case 'scheduler.status':return {attempts:this.domain.list<Attempt>('attempt').filter(a=>a.status==='QUEUED').map(a=>({id:a.id,reasons:this.waiting(a)})),tasks:this.domain.list<Task>('task').map(t=>this.taskWaiting(t)),reservations:this.reservations.list(),issues:this.issues().map(i=>({...i,retryable:this.canRetryIssue(i)}))};
+   case 'scheduler.reports':return this.reports(typeof p.attemptId==='string'?p.attemptId:undefined).filter(r=>p.taskId===undefined||r.taskId===p.taskId);
    case 'scheduler.retryAttempt':{
     const previous=this.domain.get<Attempt>('attempt',str(p.id,'attempt id'));
     const reason=str(p.reason,'retry reason');
@@ -339,6 +377,7 @@ export class Scheduler {
     const context={reason,priorAttemptId:previous.id,prior:this.reports(previous.id),instruction:'Continue only current authorized scope from actual source and evidence'};
     return this.queue({workflowId:w.id,taskId:task.id,profileId:previous.profileId,kind:previous.kind,requesterAttemptId:previous.requesterAttemptId,details:{resumeAttemptId:previous.id,retryOf:previous.id,triggerId:'manual:'+previous.id,...(previous.kind==='assistance'?{continuationOf:previous.id}:{}),context},intent:{...this.intent(previous),continuation:context}});
    }
+   case 'scheduler.resolveIssue':return this.settleIssue(str(p.id,'id'),str(p.resolution,'resolution'));
    case 'scheduler.retryIssue':return this.retryIssue(str(p.id,'id'),str(p.reason,'reason'));
    default:throw Error('Unknown scheduler command');
   }

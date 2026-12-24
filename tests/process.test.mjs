@@ -73,3 +73,15 @@ test('a contained session passes input, arguments and exit code, and leaves no b
   assert(seen.pid>0);assert.equal(await control.identity(seen.pid),undefined);
  }finally{db.close();}
 });
+
+test('a secret is redacted in its JSON form too, and a short one cannot hide the result event',{skip},async()=>{
+ const db=new DatabaseSync(':memory:'),supervisor=new ProcessSupervisor(db),secret='pa"ss\\word';
+ try{
+  let result;
+  const code='const s=process.env.S;console.log(JSON.stringify({type:"result",code:1234,text:s,nested:JSON.stringify({s})}))';
+  const child=await supervisor.launch({attemptId:'json',executable:process.execPath,args:['-e',code],env:{...process.env,S:secret},cwd:process.cwd(),deadlineMs:5000,redact:[secret,'12'],onLine:(s,l)=>{result=JSON.parse(l);}});
+  await child.completion;
+  assert.equal(result.type,'result');assert.equal(result.code,1234);
+  const line=supervisor.logs('json')[0].line;assert.equal(line,'{"type":"result","code":[REDACTED]34,"text":"[REDACTED]","nested":"{\\"s\\":\\"[REDACTED]\\"}"}');
+ }finally{db.close();}
+});

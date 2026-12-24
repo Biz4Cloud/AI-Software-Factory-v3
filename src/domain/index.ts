@@ -228,7 +228,7 @@ export class Domain {
     if (!task.approved) reasons.push({code:'APPROVAL_REQUIRED'});
     if (workflow.status !== 'ACTIVE') reasons.push({code:'WORKFLOW_NOT_ACTIVE',detail:workflow.status});
     if (task.status === 'IN_REVIEW') reasons.push({code:'AWAITING_VERIFICATION'});
-    if (attempts.length) reasons.push({code:'IMPLEMENTATION_QUEUED',detail:attempts[0]?.id});
+    if (attempts.length && !attempts.some(a => a.status === 'RUNNING')) reasons.push({code:'IMPLEMENTATION_QUEUED',detail:attempts[0]?.id});
     const parent = task.parentId ? this.get<Task>('task',task.parentId) : undefined;
     if (parent && !parent.approved) reasons.push({code:'PARENT_APPROVAL_REQUIRED'});
     if (parent && terminal(parent)) reasons.push({code:'PARENT_TERMINAL',detail:parent.status});

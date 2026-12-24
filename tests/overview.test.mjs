@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createServer} from 'node:http';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -54,7 +54,7 @@ test('one overview read agrees with the separate lists, including a decision ask
 
 test('the running engine serves the overview and submitted changes through the CLI',async()=>{
  const home=await mkdtemp(join(tmpdir(),'factory-overview-')),cli=fileURLToPath(new URL('../dist/cli/main.js',import.meta.url));
- const run=async(...args)=>JSON.parse((await promisify(execFile)(process.execPath,[cli,...args,'--data-home',home])).stdout);
+ const run=async(...args)=>{try{return JSON.parse((await promisify(execFile)(process.execPath,[cli,...args,'--data-home',home])).stdout);}catch(e){e.message+=' '+e.stdout+' '+await readFile(join(home,'runtime.log'),'utf8').catch(()=>'');throw e;}};
  try{
   const started=await run('runtime','start');
   const o=(await run('overview','get')).data;

@@ -1,4 +1,4 @@
-const {esc,icon,command,field,select,duration,endOf,details,json,heading,steps,tabs,tag}=require('../core.cjs');
+const {esc,icon,command,field,select,form,table,tag,duration,endOf,details,json,heading,steps,tabs}=require('../core.cjs');
 const {act,card,banner,page,wide,muted,note,facts,mono,open,reasons,taskTag,check,chips,editForm,record,when,clock,pill,reasonFor}=require('../ui/parts.cjs');
 const words=require('../ui/words.cjs');
 const lines=v=>(v??[]).join('\n');
@@ -72,7 +72,7 @@ async function evidence(ctx,t,d){
 const subtasks=({kids})=>kids.length?card('Subtasks',kids.map(c=>'<div class="actions" data-key="'+esc(c.id)+'">'+act(c.title,open('task',{taskId:c.id}),{kind:'link'})+tag(c.status)+'</div>').join(''),{right:muted(kids.filter(k=>k.status==='COMPLETED').length+' of '+kids.length)}):'';
 const span=(list,to='endedAt')=>{const ms=list.reduce((n,a)=>n+(a.startedAt?Date.parse(a[to]||new Date().toISOString())-Date.parse(a.startedAt):0),0);return duration(new Date(0).toISOString(),new Date(ms).toISOString());};
 async function activity(ctx,t,d){
- const [all,reviews,decisions,schedule]=await Promise.all([ctx.command('scheduler.reports'),ctx.command('review.list',{taskId:t.id}),ctx.command('decision.list',{taskId:t.id}),ctx.command('scheduler.status')]);
+ const [all,reviews,decisions,schedule]=await Promise.all([ctx.command('scheduler.reports',{taskId:t.id}),ctx.command('review.list',{taskId:t.id}),ctx.command('decision.list',{taskId:t.id}),ctx.command('scheduler.status')]);
  const issues=(schedule.issues??[]).filter(i=>i.taskId===t.id),reviewed=k=>k==='verification';
  const runs=[...d.attempts].reverse().map(a=>{
   const mine=all.filter(r=>r.attemptId===a.id),said=mine.findLast(r=>r.action==='report_progress')?.content.message,review=reviews.find(r=>r.attemptId===a.id),tone=reviewed(a.kind)?'review':'build';
@@ -81,6 +81,7 @@ async function activity(ctx,t,d){
  });
  return wide(card('Runs',runs.length?'<ol class="runs">'+runs.join('')+'</ol>':note('No agent has worked on this task yet.'),{right:muted(runs.length?runs.length+(runs.length===1?' run':' runs, newest first'):'')}),
   card('Time so far',facts([['Agent work',span(d.attempts.filter(a=>!reviewed(a.kind)))],['Review',span(d.attempts.filter(a=>reviewed(a.kind)))],['Waiting for you',span(decisions.map(x=>({startedAt:x.createdAt,endedAt:x.answeredAt||endOf(t)})))]]))+subtasks(d)+
+  (d.jobs.length?card('External jobs',table(['Job','Status','Last checked'],d.jobs.map(j=>[esc(j.provider+' '+j.target)+'<small>'+esc([j.operationRef,j.reason].filter(Boolean).join('. '))+'</small>',tag(j.status),esc(when(j.lastObservedAt)||'Not yet')]))):'')+
   (decisions.some(x=>x.status!=='PENDING')?card('Your answers',decisions.filter(x=>x.status!=='PENDING').map(x=>'<p>'+esc(x.question)+'<br><strong>'+esc(x.answer)+'</strong></p>').join('')):'')+
   card('Problems',issues.length?issues.map(i=>details(words.plain(i.category)+', '+words.plain(i.status),'<p>'+esc(i.description||'')+'</p>'+json(i),i.id)).join('')+act('Open in Agents & Logs',open('agents'),{kind:'link'}):note('None recorded for this task.')));
 }
@@ -107,10 +108,16 @@ async function render(ctx){
  const ask=(label,command,kind)=>act(label,{action:'taskReason',command,taskId:t.id},{kind}),has=code=>entry?.reasons?.find(r=>r.code===code);
  const actions=(t.status==='COMPLETED'&&['ACTIVE','PAUSED'].includes(w.status)?ask('Reopen task','task.reopen'):'')+(t.status==='IN_REVIEW'?ask('Request a correction','task.reopen'):'')+(!ended&&!flowEnded?ask('Cancel task','task.cancel','danger'):t.status==='CANCELLED'&&t.approved&&!flowEnded?ask('Remove from the scope','task.cancel'):'');
  const sub=act(w.title,open(w.type==='PLAN'?'plan':'requests',{planId:w.id,requestId:w.id}),{kind:'link'})+taskTag(t,entry,pending.length>0)+(!ended&&!pending.length&&entry?.reasons?.length?' '+reasons(entry.reasons,titles):'');
+ const outside=(entry?.reasons||[]).some(r=>r.code.startsWith('EXTERNAL_'));d.jobs=outside||tab==='Activity'?await ctx.command('external.list',f):[];
  let html=tabs('Task',names.map(n=>[n,{action:'taskTab',taskId:t.id,tab:n}]),tab);
  for(const q of pending)html+=banner('wait','hand',q.question,'<p>Work continues when you answer.</p>',act('Answer now',open('decisions'),{kind:'answer'}),q.id);
  const stopped=has('DELIVERY_BLOCKED'),last=attempts.findLast(a=>a.kind==='implementation');
  if(stopped)html+=banner('block','cross','The delivery stopped','<p>'+esc(stopped.detail||'The engine gave no reason.')+'</p><p>Correct the cause and try again. If the change itself is wrong, request a correction.</p>',act('Try the delivery again',{action:'retryDelivery',submissionId:t.submissionId},{kind:'primary',icon:'refresh'}),'delivery');
+ const strange=has('UNEXPECTED_CHANGES'),unfinished=has('VERIFICATION_INCOMPLETE'),checked=attempts.findLast(a=>a.kind==='verification');
+ if(strange)html+=banner('block','cross','Files outside the scope were changed','<p>'+esc(String(strange.detail||'').replace(/^Files outside[^:]*: /,''))+'</p><p>Undo these changes and check again, or request a correction. Keep them if they are right; they then stay in the folder and are not part of this task.</p>',act('Check again',{action:'retryDelivery',submissionId:t.submissionId},{kind:'primary',icon:'refresh'})+act('Keep these files',{action:'keepFiles',taskId:t.id}),'strange');
+ if(unfinished)html+=banner('block','cross','The review ended without a result','<p>'+esc(unfinished.detail||'')+'</p>',['FAILED','CANCELLED'].includes(checked?.status)&&w.status==='ACTIVE'?act('Run the review again',{action:'runAgain',attemptId:checked.id},{kind:'primary',icon:'play'}):'','unfinished');
+ if(has('NO_INDEPENDENT_REVIEWER'))html+=banner('block','cross','Nobody can review this result','<p>Every enabled review profile is missing or has worked on this task. Enable or add another one; the review then starts by itself.</p>',act('Open the agent profiles',open('settings',{settingsTab:'Agent profiles'})),'reviewer');
+ for(const j of d.jobs.filter(j=>j.status==='UNKNOWN'&&!ended))html+=banner('block','clock','The result of an external job is not known','<p>'+esc(j.provider+' '+j.target+(j.operationRef?' ('+j.operationRef+')':''))+'</p><p>'+esc(j.reason||'')+'</p>'+(j.operationRef?'':form({action:'attachReference',id:j.id},field('Its reference at the provider','operationRef'),'Save the reference')),j.operationRef?act('Check it again',{action:'retryObservation',id:j.id},{kind:'primary',icon:'refresh'}):'','job '+j.id);
  if(has('CONTINUATION_REQUIRED')&&last)html+=banner('block','cross','The last run ended without a result','<p>Nothing continues this task until you start another run.</p>',act('Run again',{action:'runAgain',attemptId:last.id},{kind:'primary',icon:'play'}),'again');
  if(has('SUBTASK_CORRECTION_REQUIRED')){
   const review=(await ctx.command('review.list',f)).at(-1),event=(await ctx.command('event.list',{workflowId:w.id,taskId:t.id})).findLast(e=>e.name==='task.reopened');
@@ -133,6 +140,18 @@ async function handle(ctx,msg){
   await ctx.command('task.edit',{id:msg.taskId,patch,ownerAuthorized:amends,...(reason?{reason}:{})});return true;
  }
  if(msg.action==='retryDelivery'){await ctx.command('delivery.retry',{submissionId:msg.submissionId});return true;}
+ if(msg.action==='keepFiles'){
+  const reason=await reasonFor(ctx,'Why are these changes right?');if(!reason)return false;
+  await ctx.command('delivery.keepUnexpected',{taskId:msg.taskId,reason});return true;
+ }
+ if(msg.action==='attachReference'){
+  const operationRef=String(msg.values.operationRef||'').trim();if(!operationRef)throw Error('Enter the reference that the provider shows for this job.');
+  await ctx.command('external.attachReference',{id:msg.id,operationRef});return true;
+ }
+ if(msg.action==='retryObservation'){
+  const reason=await reasonFor(ctx,'What did you check or correct?');if(!reason)return false;
+  await ctx.command('external.retryObservation',{id:msg.id,reason});return true;
+ }
  if(msg.action==='runAgain'){
   const reason=await reasonFor(ctx,'What should the next run do?');if(!reason)return false;
   await ctx.command('scheduler.retryAttempt',{id:msg.attemptId,reason});return true;

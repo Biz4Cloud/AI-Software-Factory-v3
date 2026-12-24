@@ -25,6 +25,8 @@ test('project configuration, editable profiles and prepared references survive r
     ];
     const services = [{ id: 'db', name: 'Database', environment: 'development', endpoint: 'postgresql://db.internal:5432', credentials: [{ mechanism: 'environment', reference: 'DB_CREDENTIAL', configKey: 'DB_PASSWORD' }] }];
     store.configure({ name: 'Project', repositories, services, execution: { workerImage: 'prepared-worker', capacity: 11 }, language: { documentation: 'English', communication: 'Turkish' } });
+    assert.deepEqual(store.validate().map(i => i.code + ' ' + i.subject), ['REPOSITORY_NOT_TOP_FOLDER app']);
+    await mkdir(join(project, '.git'));
     assert.equal(store.validate().length, 0);
     const template = store.listTemplates().find(item => item.id === 'development');
     const profile = store.createProfile('development', { name: 'Backend', systemPrompt: 'Original custom role prompt', model: 'opus', skills: ['builtin:targeted-verification'], limits: { deadlineMs: 600000, maxRetries: 1 } });

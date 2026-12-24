@@ -13,7 +13,7 @@ import { PlanWorkflow } from '../workflows/plan.js';
 import { Reports } from './report.js';
 import { ExternalIntegration } from './external.js';
 import { overview, type SessionActivity } from './overview.js';
-import { GitDelivery } from '../delivery/git.js';
+import { GitDelivery, unexpectedPrefix } from '../delivery/git.js';
 import { DockerWorkerRunner, assistanceYields } from '../runtime/docker.js';
 import { VERSION, type RuntimeStatus } from '../contracts/runtime.js';
 
@@ -21,6 +21,11 @@ export interface Engine {
   address: Endpoint;
   stop(): Promise<void>;
 }
+/** A list names each run; what the agent was given can be long and is read for one run with `session.get`. */
+const brief = <T extends {metadata?:unknown}>(r: T) => {
+  const p=(r.metadata as {profile?:{id?:string;name?:string;model?:string;role?:string}}|undefined)?.profile;
+  return {...r,metadata:p?{profile:{id:p.id,name:p.name,model:p.model,role:p.role}}:undefined};
+};
 const json = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
@@ -74,6 +79,8 @@ export async function serve(home: string): Promise<Engine> {
   let observerCycle: Promise<unknown> | undefined;
   const gitWork=new Map<string,Promise<unknown>>();
   const gitFailures=new Map<string,string>();
+  /** Submissions without a source candidate whose runs changed nothing unexpected. */
+  const asExpected=new Set<string>();
   let dockerCapability: Awaited<ReturnType<DockerWorkerRunner['probe']>> | undefined;
   let capability: Awaited<ReturnType<ClaudeHostRunner['probe']>> | undefined;
   const launches=new Set<Promise<unknown>>(), completions=new Set<Promise<unknown>>();
@@ -86,6 +93,19 @@ export async function serve(home: string): Promise<Engine> {
   const settle=(r:ProcessResult)=>{
     if(r.settled&&domain!.get<Attempt>('attempt',r.attemptId).status==='RUNNING'){external?.settleAttempt(r.attemptId);const checkpoint=r.outcome==='SUCCEEDED'&&external?.checkpointed(domain!.get<Attempt>('attempt',r.attemptId));scheduler!.settle(r.attemptId,checkpoint?'CANCELLED':r.outcome,checkpoint?'External operation wait':r.reason);for(const [id,reason] of gitFailures)if(reason.includes('conflicting write reservation')&&reason.includes(r.attemptId))gitFailures.delete(id);}
     mcp!.revoke(r.attemptId);
+  };
+  let confirming:Promise<unknown>|undefined,nextWorkerCheck=0;
+  /** Docker answered: workers whose end was unknown until now are confirmed and their runs settled. */
+  const workerReady=(x:Awaited<ReturnType<DockerWorkerRunner['probe']>>)=>{
+    dockerCapability=x;
+    if(x.available&&!confirming&&docker!.unconfirmed())confirming=docker!.reconcile(true).then(list=>{if(status==='RUNNING'){list.forEach(settle);kick();}}).catch(e=>console.error('Worker recovery: '+String(e))).finally(()=>{confirming=undefined;});
+    return x;
+  };
+  /** While such workers exist, Docker is asked again by itself; otherwise the owner asks from Settings. */
+  const recheckWorker=()=>{
+    if(Date.now()<nextWorkerCheck||confirming||!docker!.unconfirmed())return;
+    nextWorkerCheck=Date.now()+30000;
+    void docker!.probe().then(x=>{if(status==='RUNNING')workerReady(x);}).catch(e=>console.error('Docker worker check: '+String(e)));
   };
   const processCandidate=async(t:Task,sub:Submission)=>{
     if(!git||status!=='RUNNING')return;
@@ -115,6 +135,7 @@ export async function serve(home: string): Promise<Engine> {
         const delivered=domain!.list<Delivery>('delivery',{taskId:t.id}).filter(r=>r.submissionId===sub.id).at(-1)?.result==='PASS';
         if(t.requiredDelivery&&!delivered){if(review?.candidateDigest&&review.commitMessage)action=deliverCandidate(t,sub,review);}
         else if(t.scope.writes.length&&!t.requiredDelivery)action=git.verifyCandidate(t.id,sub.id).then(()=>{domain!.execute('task.accept',{id:t.id});});
+        else if(!asExpected.has(sub.id)&&git.observations(t.id).some(o=>o.outsideChanges?.length))action=git.expectOnlyApproved(t.id).then(()=>{asExpected.add(sub.id);});
         else try{domain!.execute('task.accept',{id:t.id});kick();}catch{/* domain exposes unresolved decisions/dependencies */}
       }
       if(action){const work=action.catch(e=>{gitFailures.set(sub.id,String(e));}).finally(()=>{gitWork.delete(sub.id);kick();});gitWork.set(sub.id,work);}
@@ -194,7 +215,7 @@ export async function serve(home: string): Promise<Engine> {
           store!.db.exec('BEGIN IMMEDIATE');
           try{output=project!.dispatch(command,input);store!.db.exec('COMMIT');}
           catch(e){store!.db.exec('ROLLBACK');throw e;}
-          if(dockerCapability?.image!==project!.get().execution.workerImage){dockerCapability=undefined;void docker!.probe().then(c=>{dockerCapability=c;kick();}).catch(e=>console.error('Docker worker check: '+String(e)));}
+          if(dockerCapability?.image!==project!.get().execution.workerImage){dockerCapability=undefined;void docker!.probe().then(c=>{workerReady(c);kick();}).catch(e=>console.error('Docker worker check: '+String(e)));}
         }else if(command.startsWith('project.'))output=project!.dispatch(command,input);
         else if(command.startsWith('request.'))output=requests!.execute(command,input);
         else if(command.startsWith('plan.'))output=plans!.dispatch(command,input);
@@ -215,11 +236,15 @@ export async function serve(home: string): Promise<Engine> {
           readiness:{claude:capability?{available:capability.available,reason:capability.reason}:null,worker:dockerCapability?{available:dockerCapability.available,reason:dockerCapability.reason}:null},
           ...overview(domain,project!,scheduler!,{session:sessionActivity,commits:id=>git!.commits(id)})};
         else if(command==='delivery.retry'&&input&&typeof input==='object'&&'submissionId' in input&&typeof input.submissionId==='string'){gitFailures.delete(input.submissionId);output={requested:true};}
+        else if(command==='delivery.keepUnexpected'){const p=input as {taskId?:unknown;reason?:unknown}|undefined;
+          if(typeof p?.taskId!=='string')throw Error('taskId is required');
+          output=await git!.keepUnexpected(p.taskId,p.reason);const {submissionId}=domain.get<Task>('task',p.taskId);if(submissionId)gitFailures.delete(submissionId);}
         else if(command==='session.probe'){capability=await runner!.probe();output=capability;}
         else if(command==='session.checkModel')output=await runner!.checkModel((input as {model?:unknown}|undefined)?.model);
-        else if(command==='session.workerProbe'){dockerCapability=await docker!.probe();output=dockerCapability;}
-        else if(command==='session.list')output=supervisor!.list();
-        else if(command==='session.containers')output=docker!.list();
+        else if(command==='session.workerProbe')output=workerReady(await docker!.probe());
+        else if(command==='session.list')output=supervisor!.list().map(brief);
+        else if(command==='session.containers')output=docker!.list().map(brief);
+        else if(command==='session.get'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string')output={process:supervisor!.get(input.id)??null,container:docker!.get(input.id)??null};
         else if(command==='session.logs'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string')output=supervisor!.logs(input.id);
         else if(command==='session.stop'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string')output=await (docker!.owns(input.id)?docker!.stop(input.id,'Operator interruption'):supervisor!.stop(input.id,'Operator interruption'));
         else if(['attempt.create','attempt.start','attempt.finish','task.start','task.submit','task.candidate','task.review','task.check','task.delivery','task.accept'].includes(command))throw new Error('Operation is engine-supervised; use workflow and scheduler commands');
@@ -253,6 +278,7 @@ export async function serve(home: string): Promise<Engine> {
       await docker?.stopAll('Runtime stop');
       await supervisor?.stopAll('Runtime stop');
       await Promise.allSettled([...completions]);
+      await confirming;
       await Promise.allSettled([...gitWork.values()]);
       await observerCycle?.catch(()=>{});
       await external?.settleObservers();
@@ -312,7 +338,7 @@ export async function serve(home: string): Promise<Engine> {
       return undefined;
     },t=>{
       const failure=t.status==='IN_REVIEW'&&t.submissionId?gitFailures.get(t.submissionId)?.replace(/^Error: /,''):undefined;
-      return [...(external?.waiting(t.id)??[]),...(failure?[{code:failure.includes('conflicting write reservation')?'DELIVERY_WAITING':'DELIVERY_BLOCKED',detail:failure}]:[])];
+      return [...(external?.waiting(t.id)??[]),...(failure?[{code:failure.startsWith(unexpectedPrefix)?'UNEXPECTED_CHANGES':failure.includes('conflicting write reservation')?'DELIVERY_WAITING':'DELIVERY_BLOCKED',detail:failure}]:[])];
     });
     git=new GitDelivery(domain,project,scheduler.reservations,home);
     external=new ExternalIntegration(domain,project,scheduler);
@@ -347,9 +373,9 @@ export async function serve(home: string): Promise<Engine> {
     await recovery;
     if(stopping)return {address,stop};
     status='RUNNING';
-    observerTimer=setInterval(()=>{if(status!=='RUNNING'||observerCycle)return;observerCycle=external!.observeDue().then(results=>{if(results.length)kick();}).catch(e=>console.error('External observation: '+String(e))).finally(()=>{observerCycle=undefined;});},1000);
+    observerTimer=setInterval(()=>{if(status!=='RUNNING')return;recheckWorker();if(observerCycle)return;observerCycle=external!.observeDue().then(results=>{if(results.length)kick();}).catch(e=>console.error('External observation: '+String(e))).finally(()=>{observerCycle=undefined;});},1000);
     void runner.probe().then(x=>{capability=x;kick();}).catch(e=>console.error('Claude Code capability check: '+String(e)));
-    void docker.probe().then(x=>{dockerCapability=x;kick();}).catch(e=>console.error('Docker worker check: '+String(e)));
+    void docker.probe().then(x=>{nextWorkerCheck=Date.now()+30000;workerReady(x);kick();}).catch(e=>console.error('Docker worker check: '+String(e)));
     kick();
   } catch (e) { await stop(); throw e; }
   return { address, stop };

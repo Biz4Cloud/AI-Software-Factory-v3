@@ -131,3 +131,11 @@ test('overview: the production line shows approved work with its reason, commit 
  assert.match(body,/1 task is not approved yet/);assert(!body.includes('Task d'),'unapproved work is not part of the line');
  assert.match(navigation.render({runtime:{state:'UNREACHABLE',reason:'No answer'},overview:o,readAt:'9:00',projectName:'Demo'}),/Not reachable.*last known state, read at 9:00/);
 });
+
+test('edits are given up only when the command that replaces them has succeeded',async t=>{
+ const h=start(t);let fail=true;t.mock.method(agents,'handle',async()=>{if(fail)throw Error('refused');return true;});
+ h.commands['factory.open']('agents');h.receive({action:'ready'});await settle();
+ h.receive({action:'dirty'});h.posted.length=0;h.receive({action:'x',values:{a:1},others:true});await settle();
+ assert.equal(h.last('clean'),undefined);assert.match(h.last('notice').text,/refused/);h.body='<p>new</p>';h.timer();await settle();assert.equal(h.last('body'),undefined);
+ fail=false;h.receive({action:'x',values:{a:1},others:true});await settle();assert(h.last('clean'));assert.equal(h.last('body').body,h.body);
+});

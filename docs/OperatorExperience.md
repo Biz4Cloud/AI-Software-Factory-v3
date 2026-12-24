@@ -128,7 +128,7 @@ List active, waiting and recent attempts, including planning and coordination se
  └─────────────────────────────────────────────────────────────────────┘
 ```
 
-Show attempt state, started/ended times, profile/model, execution context, last activity and actual failure/timeout reasons, with related decision, prerequisite or reservation. Inspect effective session inputs and recorded output without exposing credentials or claiming access to provider-private reasoning. Allow an authorized retry of an actionable failed attempt and a targeted safe interruption where necessary; no duplicate active sessions or blind automatic retries. A coordinator which exits without resolving an issue is shown as nonproductive, not as completed work.
+Show attempt state, started/ended times, profile/model, execution context, last activity and actual failure/timeout reasons, with related decision, prerequisite or reservation. Inspect effective session inputs and recorded output without exposing credentials or claiming access to provider-private reasoning. Allow an authorized retry of an actionable failed attempt and a targeted safe interruption where necessary; no duplicate active sessions or blind automatic retries. A coordinator which exits without resolving an issue is shown as nonproductive, not as completed work. The owner can settle such an issue with an own answer; another attempt is offered only while the retry limit allows it. An external job with an uncertain result is corrected on the page of its task: add its reference at the provider, or check it again.
 
 ## 7. Project settings and agent profiles
 

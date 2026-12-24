@@ -41,7 +41,7 @@ class Client {
   }
   try{
    let stdout;
-   try{({stdout}=await exec(file,args,{timeout:20000,maxBuffer:8*1024*1024,windowsHide:true}));}
+   try{({stdout}=await exec(file,args,{timeout:20000,maxBuffer:64*1024*1024,windowsHide:true}));}
    catch(e){
     // Failed engine calls still produce a structured response on stdout.
     try{const result=JSON.parse(e.stdout);throw Error(result.error?.message||'Factory command failed');}

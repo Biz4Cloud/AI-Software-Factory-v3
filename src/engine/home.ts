@@ -14,9 +14,12 @@ export async function dataHome(input?: string): Promise<string> {
   await mkdir(path, { recursive: true, mode: 0o700 });
   return realpath(path);
 }
+/** Windows hands out ports from 49152 on and reserves blocks of them, where an engine could never listen. */
+const dynamicPorts = 49152;
 export function portFor(home: string): number {
   const normalized = process.platform === 'win32' ? home.toLowerCase() : home;
-  return 20000 + createHash('sha256').update(normalized).digest().readUInt32BE(0) % 30000;
+  const port = 20000 + createHash('sha256').update(normalized).digest().readUInt32BE(0) % 30000;
+  return port < dynamicPorts ? port : port - 10000;
 }
 export async function readEndpoint(home: string): Promise<Endpoint | undefined> {
   try {

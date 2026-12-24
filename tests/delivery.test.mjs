@@ -174,3 +174,47 @@ test('owner reads line counts and diffs of the exact submission, before and afte
   f.db.prepare('DELETE FROM git_deliveries').run();
   const unavailable=await f.delivery.changes('work');assert.equal(unavailable.available,false);assert.match(unavailable.reason,/before line counts/);
 });
+
+test('a subfolder of a repository is refused before work starts, because its changes would never be recognised',async t=>{
+  const f=fixture(t);f.repositories[0].path=join(f.repositories[0].path,'src');
+  await assert.rejects(f.start(),/subfolder src\/ of a Git repository/);
+});
+
+test('a change of hundreds of files is recorded and committed',async t=>{
+  const f=fixture(t),{path}=f.repositories[0],a=await f.start(),folder='a-folder-with-a-rather-long-name-'.repeat(3);
+  mkdirSync(join(path,'src',folder));
+  for(let i=0;i<400;i++)writeFileSync(join(path,'src',folder,'file ['+i+'] ü.txt'),String(i));
+  const {submission,candidate,approval}=await f.submit(a);
+  assert.equal(candidate.repos[0].entries.length,400);assert.match(candidate.repos[0].entries[0].after,/^100644 blob [0-9a-f]{40}$/);assert.equal(candidate.repos[0].entries[0].before,null);
+  const result=await f.delivery.deliver('work',submission.id,approval);
+  assert.equal(result.status,'PASS',result.reason);assert.equal(git(path,'status','--porcelain'),'');
+});
+
+test('a held index lock delays a delivery, and one that lasted can be finished after later commits',async t=>{
+  const f=fixture(t),{path}=f.repositories[0],lock=join(path,'.git','index.lock');
+  let a=await f.start();writeFileSync(join(path,'src','app.txt'),'one\n');
+  const {submission,approval}=await f.submit(a);
+  writeFileSync(lock,'');
+  const blocked=await f.delivery.deliver('work',submission.id,approval);
+  assert.equal(blocked.status,'BLOCKED');assert.match(blocked.reason,/another Git program is using the repository \(index\.lock\)/);assert.equal(blocked.repositories[0].stage,'INDEX');
+  rmSync(lock);writeFileSync(join(path,'other.txt'),'later\n');git(path,'commit','-qm','Later work','--','other.txt');
+  writeFileSync(lock,'');setTimeout(()=>rmSync(lock),400);
+  const result=await f.delivery.deliver('work',submission.id,approval);
+  assert.equal(result.status,'PASS',result.reason);assert.equal(git(path,'status','--porcelain'),'');assert.equal(git(path,'log','--format=%s').split('\n').length,3);
+});
+
+test('a file changed outside the approved scope stops the submission until it is corrected or the owner keeps it',async t=>{
+  const f=fixture(t),{path}=f.repositories[0],a=await f.start();
+  writeFileSync(join(path,'src','app.txt'),'done\n');writeFileSync(join(path,'other.txt'),'surprise\n');
+  await f.delivery.afterAttempt(a);f.cmd('attempt.finish',{id:a.id,outcome:'SUCCEEDED'});
+  const s=f.cmd('task.submit',{id:'work',outcome:'Done'}),capture=()=>f.delivery.capture('work',s.id);
+  assert.equal((await capture()).reason,'Files outside the approved scope were changed: repo0:other.txt');
+  // Approved work that ran at the same time explains its own files.
+  const other=f.cmd('task.create',{id:'side',workflowId:'plan',title:'Side',description:'Side',scope:{writes:[{repoId:'repo0',path:'other.txt'}]},deliverables:['x'],acceptanceCriteria:[{id:'a',description:'x'}],executionMode:'DIRECT',primaryAgent:'developer'});
+  f.cmd('workflow.approve',{id:'plan',taskIds:[other.id]});f.cmd('task.start',{id:'side'});assert.deepEqual(await f.delivery.unexpected('work'),[]);
+  f.db.prepare("DELETE FROM domain_records WHERE id='side'").run();assert.equal((await f.delivery.unexpected('work')).length,1);
+  await assert.rejects(f.delivery.keepUnexpected('work',' '),/reason/);
+  assert.deepEqual((await f.delivery.keepUnexpected('work','Generated file')).kept,[{repoId:'repo0',path:'other.txt'}]);
+  const c=await capture();assert.equal(c.status,'READY',c.reason);assert.deepEqual(c.repos[0].entries.map(e=>e.path),['src/app.txt']);
+  f.db.exec('DELETE FROM git_kept_changes');git(path,'checkout','--','other.txt');assert.deepEqual(await f.delivery.unexpected('work'),[]);
+});

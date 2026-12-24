@@ -11,11 +11,12 @@ const exec=promisify(execFile);
 const now=()=>new Date().toISOString();
 const literal='--literal-pathspecs';
 const maxDiff=256*1024;
+const lockWaits=[200,500,1000,2000];
 const digest=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 type StatusEntry={path:string;status:string};
 type Entry={path:string;before:string|null;after:string|null};
 interface RepoObservation{repoId:string;head:string;branch:string;status:StatusEntry[];}
-export interface AttemptObservation{attemptId:string;taskId:string;parentId:string;before?:RepoObservation[];after?:RepoObservation[];outsideChanges?:{repoId:string;path:string}[];at:string;}
+export interface AttemptObservation{attemptId:string;taskId:string;parentId:string;before?:RepoObservation[];after?:RepoObservation[];outsideChanges?:{repoId:string;path:string}[];at:string;endedAt?:string;}
 interface Baseline{taskId:string;repos:{repoId:string;baseline:string;head:string}[];}
 /** tree holds exactly the submitted change on top of head; records made before it was stored do not have it. */
 export interface CandidateRepo{repoId:string;baseline:string;head:string;branch:string;tree?:string;entries:Entry[];}
@@ -24,8 +25,10 @@ export interface SubmittedChanges{taskId:string;submissionId?:string;available:b
 export interface Candidate{submissionId:string;taskId:string;status:'READY'|'BLOCKED';digest?:string;repos:CandidateRepo[];dependencySubmissions:{id:string;submissionId?:string}[];reason?:string;at:string;}
 export interface RepoDelivery{repoId:string;status:'PENDING'|'COMMITTED'|'PUSHED'|'BLOCKED'|'NO_CHANGES';headBefore?:string;tree?:string;commit?:string;remote?:string;branch?:string;reason?:string;stage?:'REF'|'INDEX'|'PUSH';}
 export interface DeliveryResult{submissionId:string;taskId:string;candidateDigest:string;commitMessage:string;status:'PENDING'|'RUNNING'|'PASS'|'BLOCKED';repositories:RepoDelivery[];reason?:string;operation?:{repoId:string;stage:string;startedAt:string};at:string;}
+/** Starts every message about files that no approved work may have written. */
+export const unexpectedPrefix='Files outside the approved scope were changed';
 const split0=(s:string)=>s.split('\0').filter(Boolean);
-const envBase=()=>{const env={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0'} as NodeJS.ProcessEnv;for(const k of ['GIT_INDEX_FILE','GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES'])delete env[k];return env;};
+const envBase=()=>{const env={...process.env,LC_ALL:'C',GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0'} as NodeJS.ProcessEnv;for(const k of ['GIT_INDEX_FILE','GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES'])delete env[k];return env;};
 function inScope(path:string,roots:string[]):boolean{const normalized=normalizePath(path);return roots.some(root=>{const r=normalizePath(root);return !r||normalized===r||normalized.startsWith(r+'/');});}
 
 /** Git operations are asynchronous, and only explicit relevant paths enter alternate indexes. */
@@ -37,7 +40,8 @@ export class GitDelivery {
   domain.db.exec(`CREATE TABLE IF NOT EXISTS git_observations(id TEXT PRIMARY KEY,body TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS git_baselines(id TEXT PRIMARY KEY,body TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS git_candidates(id TEXT PRIMARY KEY,body TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS git_deliveries(id TEXT PRIMARY KEY,body TEXT NOT NULL);`);
+  CREATE TABLE IF NOT EXISTS git_deliveries(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS git_kept_changes(repo_id TEXT NOT NULL,path TEXT NOT NULL,task_id TEXT NOT NULL,reason TEXT NOT NULL,at TEXT NOT NULL,PRIMARY KEY(repo_id,path));`);
  }
  private save(table:'git_observations'|'git_baselines'|'git_candidates'|'git_deliveries',id:string,value:unknown){this.domain.db.prepare('INSERT INTO '+table+' VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(id,JSON.stringify(value));}
  private get<T>(table:'git_observations'|'git_baselines'|'git_candidates'|'git_deliveries',id:string):T|undefined{const r=this.domain.db.prepare('SELECT body FROM '+table+' WHERE id=?').get(id);return r?JSON.parse(String(r.body)):undefined;}
@@ -50,13 +54,41 @@ export class GitDelivery {
   const work=previous.catch(()=>{}).then(action);locks.set(id,work);
   try{return await work;}finally{if(locks.get(id)===work)locks.delete(id);}
  }
- private async git(repo:RepositoryConfig,args:string[],index?:string,timeout=30000):Promise<string>{
-  try {const env=envBase();if(index)env.GIT_INDEX_FILE=index;return (await exec('git',[literal,...args],{cwd:repo.path,env,timeout,maxBuffer:8*1024*1024,encoding:'utf8',windowsHide:true})).stdout;}
-  catch(e){const code=(e as NodeJS.ErrnoException).code;throw Error('Git '+args[0]+' failed for '+repo.id+' ('+String(code??'unknown')+')');}
+ /** `paths` go to the standard input: a long list does not fit on a Windows command line. */
+ private async git(repo:RepositoryConfig,args:string[],index?:string,timeout=30000,paths?:string[]):Promise<string>{
+  const env=envBase();if(index)env.GIT_INDEX_FILE=index;
+  for(let tries=0;;tries++){
+   try {
+    const run=exec('git',[literal,...args,...(paths?['--pathspec-from-file=-','--pathspec-file-nul']:[])],{cwd:repo.path,env,timeout,maxBuffer:8*1024*1024,encoding:'utf8',windowsHide:true});
+    if(paths){run.child.stdin?.on('error',()=>{/* Git can end before it has read everything */});run.child.stdin?.end(paths.join('\0'));}
+    return (await run).stdout;
+   }catch(e){
+    const code=(e as NodeJS.ErrnoException).code,locked=/([\w./-]+\.lock)'?: File exists/.exec(String((e as {stderr?:unknown}).stderr??''))?.[1];
+    // An editor or another Git program holds its lock for a moment only. Git changed nothing, so the same step can run again.
+    if(locked&&tries<lockWaits.length){await new Promise(r=>setTimeout(r,lockWaits[tries]));continue;}
+    throw Error('Git '+args[0]+' failed for '+repo.id+(locked?': another Git program is using the repository ('+locked.split('/').at(-1)+'). Try again when it has ended':' ('+String(code??'unknown')+')'));
+   }
+  }
+ }
+ /** For commands that take paths only as arguments. */
+ private async listed(repo:RepositoryConfig,args:string[],paths:string[]):Promise<string[]>{
+  const out:string[]=[];
+  for(let at=0;at<paths.length;){
+   const part:string[]=[];let size=0;
+   while(at<paths.length&&(!part.length||size+paths[at]!.length<12000)){size+=paths[at]!.length+3;part.push(paths[at++]!);}
+   out.push(...split0(await this.git(repo,[...args,'--',...part])));
+  }
+  return out;
  }
  private config(repoId:string){const repo=this.project.get().repositories.find(r=>r.id===repoId&&r.kind==='project');if(!repo)throw Error('Unknown project repository '+repoId);return repo;}
  private scoped(task:Task){return [...new Set(task.scope.writes.map(w=>w.repoId))].map(id=>({repo:this.config(id),roots:task.scope.writes.filter(w=>w.repoId===id).map(w=>w.path)}));}
- private async head(repo:RepositoryConfig){return (await this.git(repo,['rev-parse','--verify','HEAD^{commit}'])).trim();}
+ /** Git reports paths from its top folder, so a configured subfolder would never match its own changes. */
+ private async head(repo:RepositoryConfig){
+  const [prefix,commit]=(await this.git(repo,['rev-parse','--show-prefix','HEAD^{commit}'])).split('\n');
+  if(prefix)throw Error('Repository '+repo.id+' is configured as the subfolder '+prefix+' of a Git repository; configure the top folder of the repository and limit the work with task paths');
+  if(!commit)throw Error('Repository '+repo.id+' has no commit');
+  return commit.trim();
+ }
  private async branch(repo:RepositoryConfig){
   const b=(await this.git(repo,['symbolic-ref','--short','HEAD'])).trim();
   if(!repo.git.branch||b!==repo.git.branch)throw Error('Repository '+repo.id+' is not on its approved branch');
@@ -108,7 +140,34 @@ export class GitDelivery {
    const roots=this.scoped(task).find(x=>x.repo.id===r.repoId)?.roots??[];
    for(const e of r.status)if(!inScope(e.path,roots)&&!before?.status.some(b=>b.path===e.path&&b.status===e.status))outsideChanges.push({repoId:r.repoId,path:e.path});
   }
-  const o={...prior,parentId:parent,after,outsideChanges};this.save('git_observations',a.id,o);return o;
+  const o={...prior,parentId:parent,after,outsideChanges,endedAt:now()};this.save('git_observations',a.id,o);return o;
+ }
+ /** Files that a run of this task changed outside every approved scope and that are still changed. Work that ran at the same time explains its own files. */
+ async unexpected(taskId:string):Promise<{repoId:string;path:string}[]>{
+  const task=this.domain.get<Task>('task',taskId),found=new Map<string,{repoId:string;path:string}>();
+  const tasks=this.domain.list<Task>('task').filter(t=>t.approved&&t.startedAt),kept=new Map(this.domain.db.prepare('SELECT repo_id,path,at FROM git_kept_changes').all().map(r=>[r.repo_id+' '+r.path,String(r.at)]));
+  for(const o of this.observations(task.id))for(const x of o.outsideChanges??[]){
+   const ended=o.endedAt??o.at,explained=tasks.some(t=>(!['COMPLETED','CANCELLED'].includes(t.status)||(t.completedAt??t.cancelledAt??'')>=o.at)&&inScope(x.path,t.scope.writes.filter(w=>w.repoId===x.repoId).map(w=>w.path)));
+   if(!explained&&!((kept.get(x.repoId+' '+x.path)??'')>=ended))found.set(x.repoId+' '+x.path,x);
+  }
+  if(!found.size)return [];
+  const changed=new Set<string>();
+  for(const id of new Set([...found.values()].map(x=>x.repoId))){
+   const repo=this.project.get().repositories.find(r=>r.id===id&&r.kind==='project');
+   if(repo)for(const e of await this.status(repo))changed.add(id+' '+e.path);
+  }
+  return [...found].filter(([key])=>changed.has(key)).map(([,x])=>x);
+ }
+ async expectOnlyApproved(taskId:string){
+  const files=await this.unexpected(taskId);
+  if(files.length)throw Error(unexpectedPrefix+': '+files.slice(0,10).map(f=>f.repoId+':'+f.path).join(', ')+(files.length>10?' and '+(files.length-10)+' more':''));
+ }
+ /** Owner decision: the named files stay as they are and do not belong to this task. A later run that changes them is reported again. */
+ async keepUnexpected(taskId:string,reason:unknown){
+  if(typeof reason!=='string'||!reason.trim())throw Error('reason is required');
+  const files=await this.unexpected(taskId),at=now();
+  for(const f of files)this.domain.db.prepare('INSERT INTO git_kept_changes VALUES (?,?,?,?,?) ON CONFLICT(repo_id,path) DO UPDATE SET task_id=excluded.task_id,reason=excluded.reason,at=excluded.at').run(f.repoId,f.path,taskId,reason,at);
+  return {taskId,kept:files};
  }
  /** Build index from HEAD and only exact changed paths (including deletion/untracked; no ignored directories). */
  private async tree(repo:RepositoryConfig,head:string,paths:string[]):Promise<{tree:string;entries:Entry[]}>{
@@ -116,19 +175,14 @@ export class GitDelivery {
   const dir=await mkdtemp(join(root,'index-'));const index=join(dir,'index');
   try{
    await this.git(repo,['read-tree',head],index);
-   if(paths.length)await this.git(repo,['add','-A','--',...paths],index);
+   if(paths.length)await this.git(repo,['add','-A'],index,120000,paths);
    const tree=(await this.git(repo,['write-tree'],index)).trim();
-   const names=split0(await this.git(repo,['diff-tree','--no-commit-id','--name-only','--no-renames','-r','-z',head,tree]));
+   // The raw tree difference names both sides of every changed path: ":mode mode object object status", then the path.
+   const raw=split0(await this.git(repo,['diff-tree','--no-commit-id','--raw','--no-abbrev','--no-renames','-r','-z',head,tree]));
+   const entry=(mode:string,object:string)=>/^0+$/.test(mode)?null:mode+' '+(mode==='160000'?'commit':'blob')+' '+object;
    const entries:Entry[]=[];
-   // Use batched Git tree listings; no filesystem content scan or hashing ignored artifacts.
-   if(names.length){
-    const read=async(ref:string)=>{
-     const raw=await this.git(repo,['ls-tree','-z','-r',ref,'--',...names]);
-     return new Map(split0(raw).map(row=>{const tab=row.indexOf('\t');return [row.slice(tab+1),row.slice(0,tab)] as const;}));
-    };
-    const [before,after]=await Promise.all([read(head),read(tree)]);
-    for(const path of names.sort())entries.push({path,before:before.get(path)??null,after:after.get(path)??null});
-   }
+   for(let i=0;i+1<raw.length;i+=2){const [from,to,before,after]=raw[i]!.slice(1).split(' ');entries.push({path:raw[i+1]!,before:entry(from!,before!),after:entry(to!,after!)});}
+   entries.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
    return {tree,entries};
   }finally{await rm(dir,{recursive:true,force:true});}
  }
@@ -147,6 +201,7 @@ export class GitDelivery {
   const record:Candidate={submissionId,taskId,status:'BLOCKED',repos:[],dependencySubmissions:[],at:now()};
   try{
    this.protect(owner,task);
+   await this.expectOnlyApproved(taskId);
    const baseline=this.get<Baseline>('git_baselines',parent);
    if(task.scope.writes.length&&!baseline)throw Error('Pre-attempt approved source baseline missing');
    for(const {repo,roots} of this.scoped(task)){
@@ -258,10 +313,10 @@ export class GitDelivery {
   finally{this.active.delete(submissionId);if(!record.operation)this.reservations.release(owner);this.save('git_deliveries',submissionId,record);}
   return record;
  }
- private async operation(record:DeliveryResult,repo:RepositoryConfig,stage:string,args:string[],timeout=30000){
+ private async operation(record:DeliveryResult,repo:RepositoryConfig,stage:string,args:string[],timeout=30000,paths?:string[]){
   // Persist uncertainty BEFORE mutation. A crash keeps the reservation for explicit recovery.
   record.operation={repoId:repo.id,stage,startedAt:now()};this.save('git_deliveries',record.submissionId,record);
-  const result=await this.git(repo,args,undefined,timeout);delete record.operation;this.save('git_deliveries',record.submissionId,record);return result;
+  const result=await this.git(repo,args,undefined,timeout,paths);delete record.operation;this.save('git_deliveries',record.submissionId,record);return result;
  }
  private async remoteHead(repo:RepositoryConfig,branch:string){
   const result=(await this.git(repo,['ls-remote','--heads','--',repo.git.remote,'refs/heads/'+branch],undefined,120000)).trim();
@@ -286,7 +341,8 @@ export class GitDelivery {
    }else if(rr.tree!==current.tree)throw Error('Stored commit tree differs from current reviewed candidate');
    await this.operation(record,repo,'REF',['update-ref','refs/heads/'+branch,rr.commit!,head]);
   }else if(head!==rr.commit){
-   if(rr.stage!=='PUSH')throw Error('Recorded commit and current branch diverged; inspect before retry');
+   // A later delivery may have been committed on top while this one waited to finish.
+   if(rr.stage!=='PUSH'&&rr.stage!=='INDEX')throw Error('Recorded commit and current branch diverged; inspect before retry');
    await this.git(repo,['merge-base','--is-ancestor',rr.commit,head]);
   }
   rr.status='COMMITTED';if(rr.stage!=='PUSH')rr.stage='INDEX';this.save('git_deliveries',record.submissionId,record);
@@ -295,9 +351,11 @@ export class GitDelivery {
   if(actualTree!==rr.tree)throw Error('Recorded commit tree mismatch');
   if(rr.stage==='INDEX'){
    const paths=cr.entries.map(e=>e.path);
-   const index=new Map(split0(await this.git(repo,['ls-files','--stage','-z','--',...paths])).map(line=>{const tab=line.indexOf('\t');const [mode,oid,stage]=line.slice(0,tab).split(' ');if(stage!=='0')throw Error('Unmerged reviewed index entry');return [line.slice(tab+1),mode+' blob '+oid];}));
-   for(const e of cr.entries){const current=index.get(e.path)??null;if(current!==e.before&&current!==e.after)throw Error('Reviewed path staging changed during delivery; inspect before retry: '+e.path);}
-   await this.operation(record,repo,'INDEX',['reset','-q',rr.commit!,'--',...paths]);
+   // On a retry the branch can be further: its own version of a path is then the right one.
+   const top=await this.head(repo),newer=new Map(top===rr.commit?[]:(await this.listed(repo,['ls-tree','-z','-r',top],paths)).map(row=>{const tab=row.indexOf('\t');return [row.slice(tab+1),row.slice(0,tab)] as const;}));
+   const index=new Map((await this.listed(repo,['ls-files','--stage','-z'],paths)).map(line=>{const tab=line.indexOf('\t');const [mode,oid,stage]=line.slice(0,tab).split(' ');if(stage!=='0')throw Error('Unmerged reviewed index entry');return [line.slice(tab+1),mode+' blob '+oid];}));
+   for(const e of cr.entries){const current=index.get(e.path)??null;if(current!==e.before&&current!==e.after&&(top===rr.commit||current!==(newer.get(e.path)??null)))throw Error('Reviewed path staging changed during delivery; inspect before retry: '+e.path);}
+   await this.operation(record,repo,'INDEX',['reset','-q',top],30000,paths);
   }
   if(!repo.git.autoPush){delete rr.stage;delete record.operation;this.save('git_deliveries',record.submissionId,record);return;}
   rr.stage='PUSH';this.save('git_deliveries',record.submissionId,record);
