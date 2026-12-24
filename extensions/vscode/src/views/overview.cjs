@@ -44,7 +44,7 @@ async function render(ctx){
  const titles=new Map(o.tasks.map(t=>[t.id,t.title]));
  for(const t of o.tasks.filter(t=>t.approved&&t.state==='BLOCKED'&&!o.decisions.some(d=>d.taskId===t.id)).slice(0,3))html+=banner('block','cross',t.title+' cannot continue','<p>'+reasons(t.reasons,titles)+'</p>',act('Open task',open('task',{taskId:t.id})),'blocked '+t.id);
  if(w)html+=line(o);
- else html+=card('Nothing is planned yet',note('Import a task plan, or describe a problem to investigate.')+'<div class="actions">'+act('Open Task Plan',open('plan'),{kind:'primary'})+act('New work request',open('requests'))+'</div>');
+ else html+=card('Nothing is planned yet',note('Import a task plan, or describe a problem to investigate.')+'<div class="actions">'+act('Open Task Plan',open('plan'),{kind:'primary'})+act('New work request',open('requests',{newRequest:true}))+'</div>');
  html+='<div class="pair">'+card('Agents working now',o.running.length?o.running.map(a=>{
   const tone=a.kind==='verification'?'review':'build';
   return '<div class="agent" data-key="'+esc(a.attemptId)+'"><span class="tile small '+tone+'">'+icon(tone==='review'?'eye':'play',17)+'</span><div class="grow"><strong>'+esc(a.taskTitle||words.kind(a.kind))+'</strong><div class="muted">'+esc([a.profileName,a.model].filter(Boolean).join(', '))+'</div>'+(a.lastMessage?'<div>'+esc(a.lastMessage)+'</div>':'')+'</div><span class="mono">'+duration(a.startedAt)+'</span>'+act('Open log',open('agents',{attemptId:a.attemptId}))+'</div>';

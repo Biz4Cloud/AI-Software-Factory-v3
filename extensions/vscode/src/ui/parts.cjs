@@ -28,4 +28,8 @@ const open=(view,fields={})=>({action:'navigate',view,...fields});
 const reasons=(list,titles)=>(list??[]).map(r=>esc(words.reason(r,titles))).join('<br>');
 const clock=at=>at?new Date(at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';
 const when=at=>{if(!at)return '';const d=new Date(at);return (d.toDateString()===new Date().toDateString()?'':d.toLocaleDateString()+' ')+clock(at);};
-module.exports={pill,taskTag,check,picker,editForm,record,act,run,press,card,banner,page,wide,muted,note,facts,mono,open,reasons,clock,when};
+/** items: [label, message, chosen] */
+const chips=(label,items)=>'<div class="chips" role="group" aria-label="'+attr(label)+'">'+items.map(([text,message,on])=>'<button type="button" class="chip" aria-pressed="'+!!on+'" data-message="'+data(message)+'">'+esc(text)+'</button>').join('')+'</div>';
+/** Date and time in the local zone of this computer. */
+const moment=(label,name,at)=>{const d=at?new Date(at):undefined;return '<label><span>'+esc(label)+'</span><input type="datetime-local" step="1" name="'+attr(name)+'" value="'+(d?new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,19):'')+'"></label>';};
+module.exports={chips,moment,pill,taskTag,check,picker,editForm,record,act,run,press,card,banner,page,wide,muted,note,facts,mono,open,reasons,clock,when};

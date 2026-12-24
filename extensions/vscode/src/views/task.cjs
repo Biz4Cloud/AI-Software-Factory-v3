@@ -1,5 +1,5 @@
 const {esc,icon,command,field,select,duration,details,json,heading,steps,tabs,tag}=require('../core.cjs');
-const {act,card,banner,page,wide,muted,note,facts,mono,open,reasons,taskTag,check,editForm,record,when,clock,pill}=require('../ui/parts.cjs');
+const {act,card,banner,page,wide,muted,note,facts,mono,open,reasons,taskTag,check,chips,editForm,record,when,clock,pill}=require('../ui/parts.cjs');
 const words=require('../ui/words.cjs');
 const lines=v=>(v??[]).join('\n');
 const listFields=['references','outOfScope','deliverables','dependencies','contributingAgents','reviewRequirements'];
@@ -93,7 +93,7 @@ async function history(ctx,t,d){
   ...deliveries.map(x=>({id:x.id,at:x.createdAt,title:x.result==='PASS'?'Committed':'Delivery stopped',tone:x.result==='PASS'?'done':'block',name:x.result==='PASS'?'check':'cross',by:'agent',text:(x.details?.repositories||[]).map(r=>r.commit?.slice(0,7)).filter(Boolean).join(', ')}))
  ].filter(x=>!chosen[1]||x.by===chosen[1]).sort((a,b)=>b.at.localeCompare(a.at));
  const subs=d.submissions.map((s,i)=>{const r=reviews.filter(r=>r.submissionId===s.id).at(-1);return details('Submission '+(i+1)+(s.id===t.submissionId?', current':''),'<p class="muted">'+esc(when(s.createdAt))+'</p><p class="pre">'+esc(s.outcome)+'</p>'+(r?'<div class="actions">Review '+tag(r.result)+'</div>'+record(r.findings,'Findings',s.id+' findings'):''),s.id);}).reverse().join('');
- return wide(card('What happened','<div class="chips" role="group" aria-label="Show">'+filters.map(([l])=>'<button type="button" class="chip" aria-pressed="'+(l===chosen[0])+'" data-message="'+esc(JSON.stringify({action:'navigate',view:'task',taskId:t.id,historyFilter:l}))+'">'+l+'</button>').join('')+'</div>'+(rows.length?'<ol class="events">'+rows.map(x=>'<li data-key="'+esc(x.id)+'"><time class="muted mono">'+esc(when(x.at))+'</time><span class="dot '+x.tone+'">'+icon(x.name,15)+'</span><div class="grow"><b>'+esc(x.title)+'</b>'+(x.text?'<small>'+esc(x.text)+'</small>':'')+'</div></li>').join('')+'</ol>':note('Nothing recorded here.')),{right:muted('Newest first')}),
+ return wide(card('What happened',chips('Show',filters.map(([l])=>[l,{action:'navigate',view:'task',taskId:t.id,historyFilter:l},l===chosen[0]]))+(rows.length?'<ol class="events">'+rows.map(x=>'<li data-key="'+esc(x.id)+'"><time class="muted mono">'+esc(when(x.at))+'</time><span class="dot '+x.tone+'">'+icon(x.name,15)+'</span><div class="grow"><b>'+esc(x.title)+'</b>'+(x.text?'<small>'+esc(x.text)+'</small>':'')+'</div></li>').join('')+'</ol>':note('Nothing recorded here.')),{right:muted('Newest first')}),
   card('Submissions',subs||note('Nothing has been submitted yet.'))+card('Raw records',details('Submissions, checks, reviews, deliveries and events',json({submissions:d.submissions,checks,reviews,deliveries,events}))));
 }
 async function render(ctx){
