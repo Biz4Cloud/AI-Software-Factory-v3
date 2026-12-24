@@ -139,3 +139,11 @@ test('repositories: add by folder, approve a commit, follow the branch, refuse w
  picked=dir;await assert.rejects(handle(ctx,{action:'moveRepository',id:'shop'}),/not a Git repository/);picked=undefined;assert.equal(await handle(ctx,{action:'pickRepository'}),false);
  await handle(ctx,{action:'removeRepository',id:'shop'});assert.deepEqual(saved.repositories,[]);
 });
+
+test('cancelled work shows the time until it was cancelled and does not keep counting',async()=>{
+ const w={id:'w',type:'PLAN',title:'Stock',status:'CANCELLED',startedAt:at(0),updatedAt:at(89)},t={id:'t',workflowId:'w',title:'T',status:'CANCELLED',approved:true,startedAt:at(10),updatedAt:at(40),primaryAgent:'dev',contributingAgents:[],dependencies:[],scope:{writes:[],resources:[]}};
+ const show=async(o={})=>{const flow={...w,...o};return page('plan').render(context({'plan.list':[flow],'workflow.list':[flow],'plan.progress':{workflow:flow,phases:[],tasks:[t],planningAttempts:[],proposals:[],eligibility:[],decisions:[]},'project.get':project,'project.profiles':project.profiles,'scheduler.status':{tasks:[],attempts:[]}},{planId:'w'}));};
+ const body=await show();assert.match(body,/cancelled after 1m 29s/);assert.match(body,/0m 30s/);assert.doesNotMatch(body,/running for|0 of 0/);
+ assert.match(await show({status:'PAUSED'}),/paused, started .* ago/);
+ assert.match(await page('requests').render(context(request({},{status:'CANCELLED',updatedAt:at(65)}),{requestId:'w'})),/1m 5s/);
+});

@@ -1,4 +1,4 @@
-const {esc,icon,command,field,select,duration,details,json,heading,steps,tabs,tag}=require('../core.cjs');
+const {esc,icon,command,field,select,duration,endOf,details,json,heading,steps,tabs,tag}=require('../core.cjs');
 const {act,card,banner,page,wide,muted,note,facts,mono,open,reasons,taskTag,check,chips,editForm,record,when,clock,pill}=require('../ui/parts.cjs');
 const words=require('../ui/words.cjs');
 const lines=v=>(v??[]).join('\n');
@@ -66,7 +66,7 @@ async function evidence(ctx,t,d){
   (current?card('Result in the agent’s words','<p class="pre">'+esc(current.outcome)+'</p>'+(current.limitations?'<h3>Limitations</h3>'+record(current.limitations):'')):'')+
   (review?card('Independent review',record(review.findings,'Findings'),{right:tag(review.result)}):'')+
   (current?details('Recorded submission, review and delivery',json({submission:current,review,delivery})):''),
-  card('Where it stands',t.status==='CANCELLED'?tag(t.status):steps(labels,at),{cls:'vertical'})+card('Details',facts([['Main agent',esc(d.names.get(t.primaryAgent)||t.primaryAgent)],['Elapsed',duration(t.startedAt,t.completedAt)],['May write',t.scope.writes.map(x=>mono(x.path)).join('<br>')||'No files'],...(t.requiredDelivery?[['Commit',commits||(delivery?tag(delivery.result):'After the review')]]:[]),['Task ID',mono(t.id)]]))+subtasks(d));
+  card('Where it stands',t.status==='CANCELLED'?tag(t.status):steps(labels,at),{cls:'vertical'})+card('Details',facts([['Main agent',esc(d.names.get(t.primaryAgent)||t.primaryAgent)],['Elapsed',duration(t.startedAt,endOf(t))],['May write',t.scope.writes.map(x=>mono(x.path)).join('<br>')||'No files'],...(t.requiredDelivery?[['Commit',commits||(delivery?tag(delivery.result):'After the review')]]:[]),['Task ID',mono(t.id)]]))+subtasks(d));
  return html;
 }
 const subtasks=({kids})=>kids.length?card('Subtasks',kids.map(c=>'<div class="actions" data-key="'+esc(c.id)+'">'+act(c.title,open('task',{taskId:c.id}),{kind:'link'})+tag(c.status)+'</div>').join(''),{right:muted(kids.filter(k=>k.status==='COMPLETED').length+' of '+kids.length)}):'';
@@ -80,7 +80,7 @@ async function activity(ctx,t,d){
    '<div class="actions muted">'+(a.startedAt?'<span>Started '+esc(when(a.startedAt))+'</span><span>Worked '+duration(a.startedAt,a.endedAt)+'</span>':'<span>Not started</span>')+act('Open log',open('agents',{attemptId:a.id}),{kind:'link'})+'</div>'+(mine.length?details('Recorded messages',mine.map(r=>'<p class="muted">'+esc(clock(r.createdAt)+' '+words.plain(r.action))+'</p>'+json(r.content)).join(''),a.id+' messages'):'')+'</div></li>';
  });
  return wide(card('Runs',runs.length?'<ol class="runs">'+runs.join('')+'</ol>':note('No agent has worked on this task yet.'),{right:muted(runs.length?runs.length+(runs.length===1?' run':' runs, newest first'):'')}),
-  card('Time so far',facts([['Agent work',span(d.attempts.filter(a=>!reviewed(a.kind)))],['Review',span(d.attempts.filter(a=>reviewed(a.kind)))],['Waiting for you',span(decisions.map(x=>({startedAt:x.createdAt,endedAt:x.answeredAt})))]]))+subtasks(d)+
+  card('Time so far',facts([['Agent work',span(d.attempts.filter(a=>!reviewed(a.kind)))],['Review',span(d.attempts.filter(a=>reviewed(a.kind)))],['Waiting for you',span(decisions.map(x=>({startedAt:x.createdAt,endedAt:x.answeredAt||endOf(t)})))]]))+subtasks(d)+
   (decisions.some(x=>x.status!=='PENDING')?card('Your answers',decisions.filter(x=>x.status!=='PENDING').map(x=>'<p>'+esc(x.question)+'<br><strong>'+esc(x.answer)+'</strong></p>').join('')):'')+
   card('Problems',issues.length?issues.map(i=>details(words.plain(i.category)+', '+words.plain(i.status),'<p>'+esc(i.description||'')+'</p>'+json(i),i.id)).join('')+act('Open in Agents & Logs',open('agents'),{kind:'link'}):note('None recorded for this task.')));
 }

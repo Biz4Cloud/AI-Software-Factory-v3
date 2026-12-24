@@ -1,4 +1,4 @@
-const {esc,icon,command,details,json,duration,heading,steps,table,tag}=require('../core.cjs');
+const {esc,icon,command,details,json,duration,endOf,heading,steps,table,tag}=require('../core.cjs');
 const {act,run,press,card,banner,page,muted,note,mono,open,reasons,taskTag,picker,record}=require('../ui/parts.cjs');
 const accepted=tasks=>{const top=tasks.filter(t=>t.approved&&!t.parentId&&t.status!=='CANCELLED');return top.length>0&&top.every(t=>t.status==='COMPLETED');};
 const bar=tasks=>'<span class="bar" aria-hidden="true">'+tasks.slice(0,24).map(tone=>'<i class="'+tone+'"></i>').join('')+'</span>';
@@ -29,11 +29,11 @@ async function render(ctx){
   const counted=top.filter(t=>t.status!=='CANCELLED');
   const rows=top.flatMap(t=>[t,...plan.tasks.filter(c=>c.parentId===t.id)]).map(t=>{
    const entry=entries.get(t.id),ended=['COMPLETED','CANCELLED'].includes(t.status);
-   return [(t.parentId?'<span class="child">':'<span>')+press('<strong>'+esc(t.title)+'</strong><small class="mono">'+esc(t.id)+'</small>',open('task',{taskId:t.id}))+'</span>',taskTag(t,entry,asked.has(t.id)),esc(names.get(t.primaryAgent)||t.primaryAgent),t.startedAt?duration(t.startedAt,t.completedAt):'',ended?'':asked.has(t.id)?act('Answer the question',open('decisions'),{kind:'link'}):entry?.reasons?.length?reasons(entry.reasons,titles):t.status==='IN_REVIEW'?'Review, then commit':'Submit for review'];
+   return [(t.parentId?'<span class="child">':'<span>')+press('<strong>'+esc(t.title)+'</strong><small class="mono">'+esc(t.id)+'</small>',open('task',{taskId:t.id}))+'</span>',taskTag(t,entry,asked.has(t.id)),esc(names.get(t.primaryAgent)||t.primaryAgent),t.startedAt?duration(t.startedAt,endOf(t)):'',ended?'':asked.has(t.id)?act('Answer the question',open('decisions'),{kind:'link'}):entry?.reasons?.length?reasons(entry.reasons,titles):t.status==='IN_REVIEW'?'Review, then commit':'Submit for review'];
   });
   const tones=counted.map(t=>t.status==='COMPLETED'?'done':asked.has(t.id)?'wait':t.status==='IN_REVIEW'?'review':t.status==='IN_PROGRESS'?'build':'queue');
   const accept=phase.humanAcceptance&&!phase.ownerAcceptedAt&&accepted(top)?command('Accept phase','phase.accept',{id:phase.id}):'';
-  html+=card(phase.title,table(['Task','Status','Agent','Elapsed','What happens next'],rows),{key:'phase '+(phase.id||''),right:'<span class="actions">'+bar(tones)+muted(counted.filter(t=>t.status==='COMPLETED').length+' of '+counted.length+' delivered')+accept+'</span>'});
+  html+=card(phase.title,table(['Task','Status','Agent','Elapsed','What happens next'],rows),{key:'phase '+(phase.id||''),right:'<span class="actions">'+bar(tones)+(counted.length?muted(counted.filter(t=>t.status==='COMPLETED').length+' of '+counted.length+' delivered'):'')+accept+'</span>'});
  }
  const waiting=groups.map(phase=>[phase,plan.tasks.filter(t=>t.phaseId===phase.id&&!t.parentId&&!t.approved&&t.status!=='CANCELLED')]).filter(([,list])=>list.length);
  if(waiting.length){
@@ -47,7 +47,7 @@ async function render(ctx){
  if(plan.source?.source)html+=details('Imported source','<p class="mono">'+esc(plan.source.sourceRef||'')+'</p><pre>'+esc(plan.source.source)+'</pre>');
  const from=String(plan.source?.sourceRef||'').split(/[\\/]/).at(-1);
  let file=from;try{file=decodeURIComponent(from);}catch{/* shown as recorded */}
- return page(heading(w.title,'plan',esc((file?'From '+file:'Task plan')+(w.startedAt?', '+(w.completedAt?'took ':'running for ')+duration(w.startedAt,w.completedAt):''))),importButton+control,html);
+ return page(heading(w.title,'plan',esc((file?'From '+file:'Task plan')+(w.startedAt?', '+({COMPLETED:'took ',CANCELLED:'cancelled after ',PAUSED:'paused, started '}[w.status]||'running for ')+duration(w.startedAt,endOf(w))+(w.status==='PAUSED'?' ago':''):''))),importButton+control,html);
 }
 async function handle(ctx,msg){
  if(msg.action!=='approvePlan')return false;

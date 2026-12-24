@@ -1,4 +1,4 @@
-const {esc,icon,table,form,field,select,checkbox,tag,details,json,duration,heading}=require('../core.cjs');
+const {esc,icon,table,form,field,select,checkbox,tag,details,json,duration,endOf,heading}=require('../core.cjs');
 const {pill,picker,act,run,press,card,banner,page,wide,muted,note,mono,open,when}=require('../ui/parts.cjs');
 const words=require('../ui/words.cjs');
 const lines=v=>String(v||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
@@ -41,7 +41,7 @@ async function render(ctx){
  const investigating=live?.kind==='investigation',startable=['DRAFT','APPROVED','PAUSED'].includes(w.status);
  const state=!terminal&&investigating?pill('build','eye',live.status==='QUEUED'?'Investigation queued':'Investigating'):!terminal&&ready?pill('teal','check','Solution proposed'):tag(w.status);
  const actions=(startable?run(w.status==='PAUSED'?'Resume request':'Start request','request.start',{id:w.id},{icon:'play',disabled:!!busy}):'')+(w.status==='ACTIVE'?run('Pause request','workflow.pause',{id:w.id},{icon:'pause'}):'')+(ctx.state.newRequest?'':act(other,open('requests',{newRequest:true}),{kind:'primary'}));
- let html=(ctx.state.newRequest?newRequest():'')+'<div class="toolbar">'+picker('Request',[...items].reverse().map(x=>[x.id,x.title+', '+words.plain(x.status).toLowerCase()]),w.id,open('requests'),'requestId')+'<span>'+state+' '+muted(duration(w.startedAt,w.completedAt))+'</span></div>';
+ let html=(ctx.state.newRequest?newRequest():'')+'<div class="toolbar">'+picker('Request',[...items].reverse().map(x=>[x.id,x.title+', '+words.plain(x.status).toLowerCase()]),w.id,open('requests'),'requestId')+'<span>'+state+' '+muted(duration(w.startedAt,endOf(w)))+'</span></div>';
  for(const d of view.decisions.filter(d=>d.status==='PENDING'))html+=banner('wait','hand',d.question,'<p>Work continues when you answer.</p>',act('Answer now',open('decisions'),{kind:'answer'}),d.id);
  if(view.investigationBlocker)html+=banner('block','cross','The investigation cannot start','<p>'+esc(view.investigationBlocker.replace(/^Error: /,''))+'</p>',act('Open settings',open('settings',{settingsTab:'Agent profiles'})),'blocker');
  if(busy&&startable)html+=banner('queue','clock','Another workflow is running','<p>Finish or pause '+esc(busy.title)+' before this request can start.</p>',act('Open it',open(busy.type==='PLAN'?'plan':'requests',{planId:busy.id,requestId:busy.id})),'busy');
@@ -49,7 +49,7 @@ async function render(ctx){
 
  let left=card('Conversation','<ol class="talk">'+conversation(view)+'</ol>'+(investigating?'<p class="on-build">'+(live.status==='QUEUED'?'The investigation is queued.':'An agent is investigating. Findings appear here.')+' '+act('Open log',open('agents',{attemptId:live.id}),{kind:'link'})+'</p>':'')+
   (terminal?'':form({action:'discussRequest'},field('Your direction or question','content','',{multiline:true,placeholder:'For example: keep the function names as they are'})+details('Rule something out',field('Solutions you do not want, one per line','rejectedAlternatives','',{multiline:true})),'Send')));
- if(view.tasks.length)left+=card('Tasks and results',table(['Task','Status','Elapsed','Delivery'],view.tasks.map(t=>{const evidence=view.submissions.find(s=>s.taskId===t.id),last=evidence?.delivery?.at(-1);return [press('<strong>'+esc(t.title)+'</strong>',open('task',{taskId:t.id})),tag(t.status),t.startedAt?duration(t.startedAt,t.completedAt):'',last?tag(last.result):'Not delivered'];}))+details('Recorded evidence',json(view.submissions)));
+ if(view.tasks.length)left+=card('Tasks and results',table(['Task','Status','Elapsed','Delivery'],view.tasks.map(t=>{const evidence=view.submissions.find(s=>s.taskId===t.id),last=evidence?.delivery?.at(-1);return [press('<strong>'+esc(t.title)+'</strong>',open('task',{taskId:t.id})),tag(t.status),t.startedAt?duration(t.startedAt,endOf(t)):'',last?tag(last.result):'Not delivered'];}))+details('Recorded evidence',json(view.submissions)));
  if(view.attempts.length)left+=card('Runs',table(['Work','Status','Elapsed','What happened'],view.attempts.map(a=>[press('<strong>'+esc(words.kind(a.kind))+'</strong><small>'+esc(project.profiles.find(p=>p.id===a.profileId)?.name||a.profileId)+'</small>',open('agents',{attemptId:a.id})),tag(a.status),a.startedAt?duration(a.startedAt,a.endedAt):'',esc(a.reason||'')])));
 
  // The solution that counts is first: the authorized one, otherwise the one that can be authorized, otherwise the newest.

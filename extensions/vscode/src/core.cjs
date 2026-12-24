@@ -75,6 +75,8 @@ function duration(from,to){
  const seconds=Math.floor(ms/1000),h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60),s=seconds%60;
  return (h?h+'h ':'')+m+'m '+s+'s';
 }
+/** When work stopped. The engine records no completion for cancelled work, but its last change is the cancellation. */
+const endOf=x=>x?.completedAt||(x?.status==='CANCELLED'?x.updatedAt:undefined);
 const reasons=x=>(x??[]).map(r=>esc(r.code.replaceAll('_',' ')+(r.detail?' — '+r.detail:''))).join('<br>')||'—';
 /** Tone, icon and wording of every state the engine reports; the word is never replaced by the colour. */
 const states={
@@ -93,4 +95,4 @@ const heading=(title,area,sub='')=>'<div class="head"><span class="tile '+({over
 const tabs=(label,items,current)=>'<div class="tabs" role="group" aria-label="'+attr(label)+'">'+items.map(([text,message])=>'<button type="button" data-message="'+data(message)+'"'+(text===current?' aria-current="true"':'')+'>'+esc(text)+'</button>').join('')+'</div>';
 /** Steps before `current` are done, the ones after it are still to come. */
 const steps=(labels,current)=>'<ol class="steps">'+labels.map((text,i)=>'<li'+(i<current?' class="done"':i===current?' aria-current="step"':'')+'><span>'+(i<current?icon('check',15):i+1)+'</span><span>'+esc(text)+'</span></li>').join('')+'</ol>';
-module.exports={resolveCli,Client,esc,attr,data,json,button,command,table,section,details,form,field,select,checkbox,duration,reasons,icon,tag,heading,tabs,steps};
+module.exports={resolveCli,Client,esc,attr,data,json,button,command,table,section,details,form,field,select,checkbox,duration,endOf,reasons,icon,tag,heading,tabs,steps};
