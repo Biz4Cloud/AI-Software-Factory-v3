@@ -75,8 +75,8 @@ function duration(from,to){
  const seconds=Math.floor(ms/1000),h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60),s=seconds%60;
  return (h?h+'h ':'')+m+'m '+s+'s';
 }
-/** When work stopped. The engine records no completion for cancelled work, but its last change is the cancellation. */
-const endOf=x=>x?.completedAt||(x?.status==='CANCELLED'?x.updatedAt:undefined);
+/** When work stopped. Older records name no cancellation time; their last change is the cancellation. */
+const endOf=x=>x?.completedAt||x?.cancelledAt||(x?.status==='CANCELLED'?x.updatedAt:undefined);
 const reasons=x=>(x??[]).map(r=>esc(r.code.replaceAll('_',' ')+(r.detail?' — '+r.detail:''))).join('<br>')||'—';
 /** Tone, icon and wording of every state the engine reports; the word is never replaced by the colour. */
 const states={

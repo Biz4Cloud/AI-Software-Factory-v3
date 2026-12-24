@@ -1,7 +1,7 @@
 const {esc,icon,duration,tag,details,json,heading}=require('../core.cjs');
-const {act,run,press,card,banner,page,muted,note,facts,mono,open,reasons}=require('../ui/parts.cjs');
+const {act,run,press,card,banner,page,muted,note,facts,mono,open,reasons,accepting}=require('../ui/parts.cjs');
 const words=require('../ui/words.cjs');
-const {startable}=require('./navigation.cjs');
+const {startable,acceptAt}=require('./navigation.cjs');
 const LIMIT=6;
 
 function runtimeCard(ctx,o){
@@ -17,9 +17,9 @@ function line(o){
  for(const t of top)stations[t.status==='COMPLETED'?'done':t.status==='IN_REVIEW'?'review':t.status==='IN_PROGRESS'||t.state==='RUNNING'?'build':'queue'][1].push(t);
  const tile=(t,station)=>{
   const agent=o.running.find(a=>a.taskId===t.id),kids=o.tasks.filter(k=>k.parentId===t.id&&k.status!=='CANCELLED');
-  const waits=asked.has(t.id),blocked=!agent&&t.state==='BLOCKED'&&!waits;
+  const accept=accepting(t),waits=asked.has(t.id)||accept,blocked=!agent&&t.state==='BLOCKED'&&!waits;
   const tone=waits?'wait':blocked?'block':station;
-  const text=waits?'Waiting for your answer':station==='done'?(t.commits.length?'Commit '+t.commits.map(c=>c.commit.slice(0,7)).join(', '):'Took '+duration(t.startedAt,t.completedAt)):agent?agent.profileName+', '+duration(agent.startedAt):words.reason(t.reasons[0]||{code:t.status},titles);
+  const text=waits?(asked.has(t.id)?'Waiting for your answer':'Ready for you to accept'):station==='done'?(t.commits.length?'Commit '+t.commits.map(c=>c.commit.slice(0,7)).join(', '):'Took '+duration(t.startedAt,t.completedAt)):agent?agent.profileName+', '+duration(agent.startedAt):words.reason(t.reasons[0]||{code:t.status},titles);
   return press('<strong>'+icon({queue:'clock',build:'play',review:'eye',done:'check',wait:'hand',block:'cross'}[tone],15)+'<span>'+esc(t.title)+'</span></strong><span>'+esc(text)+'</span>'+(kids.length?'<span>'+kids.filter(k=>k.status==='COMPLETED').length+' of '+kids.length+' subtasks</span>':''),open('task',{taskId:t.id}),'work '+tone);
  };
  const later=o.tasks.filter(t=>!t.approved&&!t.parentId&&t.status!=='CANCELLED').length,phases=o.phases.length>1?', '+o.phases.filter(p=>p.completedAt).length+' of '+o.phases.length+' phases':'';
@@ -41,6 +41,9 @@ async function render(ctx){
  let html='';
  for(const d of o.decisions.slice(0,3))html+=banner('wait','hand',d.question,'<p>'+(d.taskTitle?esc(d.taskTitle)+' has been waiting for ':'Waiting for ')+duration(d.createdAt)+'.</p>',act('Answer now',open('decisions'),{kind:'answer'}),d.id);
  if(o.decisions.length>3)html+='<p>'+act((o.decisions.length-3)+' more questions',open('decisions'),{kind:'link'})+'</p>';
+ const ready=o.acceptances||[];
+ for(const a of ready.slice(0,3))html+=banner('wait','check',a.title+' is ready for you to accept','<p>'+(a.since?'It has been waiting for '+duration(a.since)+'.':'It waits only for you.')+'</p>',act('Review and accept',acceptAt(a),{kind:'answer'}),'accept '+a.id);
+ if(ready.length>3)html+='<p class="muted">'+(ready.length-3)+' more '+(ready.length===4?'result waits':'results wait')+' for your acceptance.</p>';
  const titles=new Map(o.tasks.map(t=>[t.id,t.title]));
  for(const t of o.tasks.filter(t=>t.approved&&t.state==='BLOCKED'&&!o.decisions.some(d=>d.taskId===t.id)).slice(0,3))html+=banner('block','cross',t.title+' cannot continue','<p>'+reasons(t.reasons,titles)+'</p>',act('Open task',open('task',{taskId:t.id})),'blocked '+t.id);
  if(w)html+=line(o);

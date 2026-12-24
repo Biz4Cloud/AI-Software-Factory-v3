@@ -9,7 +9,8 @@ const card=(title,html,{right='',key=title,cls=''}={})=>'<section data-key="'+at
 const banner=(tone,name,title,html,actions='',key=title)=>'<section class="banner '+tone+'" data-key="'+attr(key)+'">'+icon(name,24)+'<div class="grow"><h2>'+esc(title)+'</h2>'+html+'</div>'+(actions?'<div class="actions">'+actions+'</div>':'')+'</section>';
 const pill=(tone,name,label)=>'<span class="tag '+tone+'">'+icon(name,13)+esc(label)+'</span>';
 /** Status of a task as the owner reads it: a question or a missing approval matters more than the engine state. */
-const taskTag=(t,entry,asked)=>asked?pill('wait','hand','Waiting for you'):!t.approved&&t.status==='PENDING'?pill('queue','dash','Not approved'):tag(!entry||entry.state==='TERMINAL'||t.status==='IN_REVIEW'?t.status:entry.state);
+const accepting=entry=>!!entry?.reasons?.some(r=>r.code==='OWNER_ACCEPTANCE');
+const taskTag=(t,entry,asked)=>asked||accepting(entry)?pill('wait','hand','Waiting for you'):!t.approved&&t.status==='PENDING'?pill('queue','dash','Not approved'):tag(!entry||entry.state==='TERMINAL'||t.status==='IN_REVIEW'&&entry.state!=='BLOCKED'?t.status:entry.state);
 const check=(label,name,checked,help='',value)=>'<label class="checkbox"><input type="checkbox" name="'+attr(name)+'"'+(value===undefined?'':' data-kind="list" value="'+attr(value)+'"')+(checked?' checked':'')+'><span><b>'+esc(label)+'</b>'+(help?'<small>'+esc(help)+'</small>':'')+'</span></label>';
 /** Opens the chosen item: the value is sent with the message under `name`. options: [value, label] */
 const picker=(label,options,value,message,name)=>'<label class="picker"><span>'+esc(label)+'</span><select data-pick="'+attr(name)+'" data-message="'+data(message)+'">'+options.map(([v,text])=>'<option value="'+attr(v)+'"'+(v===value?' selected':'')+'>'+esc(text)+'</option>').join('')+'</select></label>';
@@ -32,4 +33,15 @@ const when=at=>{if(!at)return '';const d=new Date(at);return (d.toDateString()==
 const chips=(label,items)=>'<div class="chips" role="group" aria-label="'+attr(label)+'">'+items.map(([text,message,on])=>'<button type="button" class="chip" aria-pressed="'+!!on+'" data-message="'+data(message)+'">'+esc(text)+'</button>').join('')+'</div>';
 /** Date and time in the local zone of this computer. */
 const moment=(label,name,at)=>{const d=at?new Date(at):undefined;return '<label><span>'+esc(label)+'</span><input type="datetime-local" step="1" name="'+attr(name)+'" value="'+(d?new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,19):'')+'"></label>';};
-module.exports={chips,moment,pill,taskTag,check,picker,editForm,record,act,run,press,card,banner,page,wide,muted,note,facts,mono,open,reasons,clock,when};
+/** Asks for a reason, then for a yes. Returns the reason, or nothing when the owner steps back. */
+async function reasonFor(ctx,prompt,warning,yes,value=''){
+ const reason=await ctx.vscode.window.showInputBox({prompt,value,validateInput:x=>x.trim()?null:'A reason is required'});
+ if(!reason?.trim())return;
+ return !warning||await ctx.vscode.window.showWarningMessage(warning,{modal:true},yes)===yes?reason.trim():undefined;
+}
+async function cancelWorkflow(ctx,id,what){
+ const reason=await reasonFor(ctx,'Why do you cancel this '+what+'?','Cancel this '+what+'? Running agents are stopped and open questions are withdrawn. Delivered work and partial changes stay in the repository. This cannot be undone.','Yes, cancel the '+what);
+ if(!reason)return false;
+ await ctx.command('workflow.cancel',{id,reason,stopRunning:true});return true;
+}
+module.exports={accepting,reasonFor,cancelWorkflow,chips,moment,pill,taskTag,check,picker,editForm,record,act,run,press,card,banner,page,wide,muted,note,facts,mono,open,reasons,clock,when};

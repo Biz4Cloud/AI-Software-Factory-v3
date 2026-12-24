@@ -1,5 +1,5 @@
 const {esc,icon,table,form,field,select,checkbox,tag,details,json,duration,endOf,heading}=require('../core.cjs');
-const {pill,picker,act,run,press,card,banner,page,wide,muted,note,mono,open,when}=require('../ui/parts.cjs');
+const {pill,picker,act,run,press,card,banner,page,wide,muted,note,mono,open,when,cancelWorkflow}=require('../ui/parts.cjs');
 const words=require('../ui/words.cjs');
 const lines=v=>String(v||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
 const list=v=>Array.isArray(v)?v:[];
@@ -40,7 +40,7 @@ async function render(ctx){
  const used=new Set(view.conversation.filter(c=>c.evidence?.kind==='authorization').map(c=>c.evidence.proposalId));
  const investigating=live?.kind==='investigation',startable=['DRAFT','APPROVED','PAUSED'].includes(w.status);
  const state=!terminal&&investigating?pill('build','eye',live.status==='QUEUED'?'Investigation queued':'Investigating'):!terminal&&ready?pill('teal','check','Solution proposed'):tag(w.status);
- const actions=(startable?run(w.status==='PAUSED'?'Resume request':'Start request','request.start',{id:w.id},{icon:'play',disabled:!!busy}):'')+(w.status==='ACTIVE'?run('Pause request','workflow.pause',{id:w.id},{icon:'pause'}):'')+(ctx.state.newRequest?'':act(other,open('requests',{newRequest:true}),{kind:'primary'}));
+ const actions=(startable?run(w.status==='PAUSED'?'Resume request':'Start request','request.start',{id:w.id},{icon:'play',disabled:!!busy}):'')+(w.status==='ACTIVE'?run('Pause request','workflow.pause',{id:w.id},{icon:'pause'}):'')+(terminal?'':act('Cancel request',{action:'cancelRequest'},{kind:'danger'}))+(ctx.state.newRequest?'':act(other,open('requests',{newRequest:true}),{kind:'primary'}));
  let html=(ctx.state.newRequest?newRequest():'')+'<div class="toolbar">'+picker('Request',[...items].reverse().map(x=>[x.id,x.title+', '+words.plain(x.status).toLowerCase()]),w.id,open('requests'),'requestId')+'<span>'+state+' '+muted(duration(w.startedAt,endOf(w)))+'</span></div>';
  for(const d of view.decisions.filter(d=>d.status==='PENDING'))html+=banner('wait','hand',d.question,'<p>Work continues when you answer.</p>',act('Answer now',open('decisions'),{kind:'answer'}),d.id);
  if(view.investigationBlocker)html+=banner('block','cross','The investigation cannot start','<p>'+esc(view.investigationBlocker.replace(/^Error: /,''))+'</p>',act('Open settings',open('settings',{settingsTab:'Agent profiles'})),'blocker');
@@ -76,6 +76,7 @@ async function handle(ctx,m){
   const p={solution:v.solution,expectedOutcome:v.expectedOutcome,tasks:[{title:v.title,description:v.solution,scope:{writes:paths.map(path=>({repoId:v.repoId,path})),resources:[]},deliverables:[v.deliverable],acceptanceCriteria:[{id:'AC',description:v.criterion}],primaryAgent:v.primaryAgent,executionMode:'DIRECT',hostWorkAuthorized:!!v.hostWorkAuthorized}]};
   if(!await sure('Authorize this exact correction?','Authorize'))return false;await ctx.command('request.authorize',{id,proposal:p,start:!!v.start});return true;
  }
+ case 'cancelRequest':return cancelWorkflow(ctx,id,'request');
  case 'closeRequest':if(!await sure('Close this request with findings and no implementation?','Close'))return false;await ctx.command('request.close',{id,findings:v.findings,ownerAccepted:!!v.ownerAccepted});return true;
  default:return false;
  }

@@ -6,7 +6,7 @@ export interface Interval {start:number;end:number}
 export interface ReportSelection {workflowId:string;phaseId?:string;taskId?:string;from?:string;to?:string}
 type Row={id:string;createdAt:string;updatedAt:string};
 type Event=Row&{name:string;workflowId:string;taskId?:string;submissionId?:string;taskIds?:string[]};
-type Decision=Row&{workflowId:string;taskId?:string;phaseId?:string;status:string;answeredAt?:string;question:string};
+type Decision=Row&{workflowId:string;taskId?:string;phaseId?:string;status:string;answeredAt?:string;withdrawnAt?:string;question:string};
 type Marker=Interval&{kind:string;id:string;taskId?:string;phaseId?:string;label?:string};
 const at=(v?:string)=>v===undefined?undefined:Date.parse(v);
 const finite=(v:number|undefined):v is number=>typeof v==='number'&&Number.isFinite(v);
@@ -75,7 +75,7 @@ export class Reports {
   const pause:Marker[]=[];let pausedAt:number|undefined;
   for(const e of events){if(e.name==='workflow.paused')pausedAt??=at(e.createdAt);if(['workflow.resume','workflow.start','workflow.cancelled','workflow.completed'].includes(e.name)&&pausedAt!==undefined){pause.push(...span(pausedAt,at(e.createdAt)).map(x=>({...x,kind:'pause',id:e.id})));pausedAt=undefined;}}
   if(pausedAt!==undefined)pause.push(...span(pausedAt,end).map(x=>({...x,kind:'pause',id:workflow.id})));
-  const decisionMarkers:Marker[]=relevantDecisions.flatMap(d=>span(at(d.createdAt),at(d.answeredAt)??end).map(x=>({...x,kind:'owner-decision',id:d.id,taskId:d.taskId,phaseId:d.phaseId,label:d.question})));
+  const decisionMarkers:Marker[]=relevantDecisions.flatMap(d=>span(at(d.createdAt),at(d.answeredAt??d.withdrawnAt)??end).map(x=>({...x,kind:'owner-decision',id:d.id,taskId:d.taskId,phaseId:d.phaseId,label:d.question})));
   const acceptance:Marker[]=[];
   // An owner acceptance wait starts only after the evidence needed for acceptance is recorded.
   for(const t of tasks.filter(t=>t.humanAcceptance)){

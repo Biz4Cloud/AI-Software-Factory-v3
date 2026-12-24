@@ -120,6 +120,17 @@ export async function serve(home: string): Promise<Engine> {
       if(action){const work=action.catch(e=>{gitFailures.set(sub.id,String(e));}).finally(()=>{gitWork.delete(sub.id);kick();});gitWork.set(sub.id,work);}
     }
   };
+  /** Ends a workflow with its runs: nothing new starts, waiting runs are dropped, running agents are stopped. */
+  const cancelWorkflow=async(id:string,reason:unknown)=>{
+    if(typeof reason!=='string'||!reason.trim())throw Error('reason must be a non-empty string');
+    const live=(state:string)=>domain!.list<Attempt>('attempt',{workflowId:id}).filter(a=>a.status===state);
+    if(domain!.get<Workflow>('workflow',id).status==='ACTIVE')domain!.execute('workflow.pause',{id});
+    for(const a of live('QUEUED'))scheduler!.settle(a.id,'CANCELLED','Workflow cancelled');
+    await Promise.race([Promise.allSettled(live('RUNNING').map(a=>docker!.owns(a.id)?docker!.stop(a.id,'Workflow cancelled'):supervisor!.stop(a.id,'Workflow cancelled'))),new Promise(r=>setTimeout(r,7000))]);
+    for(let i=0;i<10&&live('RUNNING').length;i++)await new Promise(r=>setTimeout(r,100));
+    if(live('RUNNING').length)throw Error('The work is paused, but an agent is still stopping. Cancel again in a moment');
+    return domain!.execute('workflow.cancel',{id,reason});
+  };
   const kick=()=>{
     if(status!=='RUNNING'||scheduled||!runner)return;
     scheduled=true;queueMicrotask(()=>{
@@ -177,7 +188,7 @@ export async function serve(home: string): Promise<Engine> {
       void commandInput(req).then(async ({ command, input }) => {
         if (status !== 'RUNNING' || !domain) throw new Error('Engine is not running');
         let output: unknown;
-        if(gitWork.size&&['task.edit','plan.edit','task.reopen','task.cancel','workflow.cancel'].includes(command))throw Error('Wait for current source evidence/delivery operation to settle');
+        if(gitWork.size&&['task.edit','plan.edit','task.reopen','task.cancel','workflow.cancel','plan.finish'].includes(command))throw Error('Wait for current source evidence/delivery operation to settle');
         if(command==='project.configure'){
           if(gitWork.size&&input&&typeof input==='object'&&('repositories' in input||'services' in input||'policy' in input||'execution' in input&&input.execution&&typeof input.execution==='object'&&('workerImage' in input.execution||'environment' in input.execution)))throw Error('Wait for current Git operation before material configuration changes');
           store!.db.exec('BEGIN IMMEDIATE');
@@ -212,6 +223,7 @@ export async function serve(home: string): Promise<Engine> {
         else if(command==='session.logs'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string')output=supervisor!.logs(input.id);
         else if(command==='session.stop'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string')output=await (docker!.owns(input.id)?docker!.stop(input.id,'Operator interruption'):supervisor!.stop(input.id,'Operator interruption'));
         else if(['attempt.create','attempt.start','attempt.finish','task.start','task.submit','task.candidate','task.review','task.check','task.delivery','task.accept'].includes(command))throw new Error('Operation is engine-supervised; use workflow and scheduler commands');
+        else if(command==='workflow.cancel'&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&'stopRunning' in input&&input.stopRunning===true)output=await cancelWorkflow(input.id,'reason' in input?input.reason:undefined);
         else if(command==='task.create'&&project!.get().policy.requireOwnerAcceptance&&input&&typeof input==='object'&&!('parentId' in input))output=domain.execute(command,{...input,humanAcceptance:true});
         else if(command==='task.edit'&&project!.get().policy.requireOwnerAcceptance&&input&&typeof input==='object'&&'id' in input&&typeof input.id==='string'&&!domain.get<Task>('task',input.id).parentId&&'patch' in input&&input.patch&&typeof input.patch==='object')output=domain.execute(command,{...input,patch:{...input.patch,humanAcceptance:true}});
         else output=domain.execute(command, input);
@@ -276,7 +288,7 @@ export async function serve(home: string): Promise<Engine> {
       const global = changes.some(x=>x!=='repositories') || [...before.repositories,...after.repositories].some(r=>changedRepos.has(r.id)&&r.kind==='reference');
       const d=domain!, ids=new Set<string>();
       const open=d.list<Workflow>('workflow').filter(w=>w.status!=='COMPLETED'&&w.status!=='CANCELLED');
-      const tasks=d.list<Task>('task').filter(t=>open.some(w=>w.id===t.workflowId)&&t.approved&&t.status!=='CANCELLED');
+      const tasks=d.list<Task>('task').filter(t=>open.some(w=>w.id===t.workflowId)&&t.approved&&t.status!=='CANCELLED'&&t.status!=='COMPLETED'); // Delivered work stays delivered.
       for(const t of tasks)if(global||t.scope.writes.some(p=>changedRepos.has(p.repoId))||t.references.length>0||t.scope.writes.length===0)ids.add(t.id);
       // Propagate revalidation to assembled parent outcomes and consumers, not unrelated siblings.
       let grew=true;while(grew){grew=false;for(const t of tasks){if(ids.has(t.id))continue;if(t.dependencies.some(p=>ids.has(p))||tasks.some(c=>c.parentId===t.id&&ids.has(c.id))||(t.parentId&&tasks.find(p=>p.id===t.parentId)?.dependencies.some(p=>ids.has(p)))){ids.add(t.id);grew=true;}}}
@@ -298,7 +310,10 @@ export async function serve(home: string): Promise<Engine> {
       if(profile?.executionContext==='container')return dockerCapability?.available&&dockerCapability.image===project!.get().execution.workerImage?undefined:{code:'DOCKER_RUNNER_NOT_AVAILABLE',detail:dockerCapability?.reason??'Check prepared Docker image and daemon'};
       if(!capability?.available)return {code:'CLAUDE_NOT_AVAILABLE',detail:capability?.reason??'Checking configured Claude Code installation'};
       return undefined;
-    },t=>external?.waiting(t.id)??[]);
+    },t=>{
+      const failure=t.status==='IN_REVIEW'&&t.submissionId?gitFailures.get(t.submissionId)?.replace(/^Error: /,''):undefined;
+      return [...(external?.waiting(t.id)??[]),...(failure?[{code:failure.includes('conflicting write reservation')?'DELIVERY_WAITING':'DELIVERY_BLOCKED',detail:failure}]:[])];
+    });
     git=new GitDelivery(domain,project,scheduler.reservations,home);
     external=new ExternalIntegration(domain,project,scheduler);
     plans=new PlanWorkflow(domain,project,scheduler);

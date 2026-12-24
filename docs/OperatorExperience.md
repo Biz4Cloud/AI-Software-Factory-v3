@@ -37,7 +37,7 @@ Use one Factory Activity Bar entry, a concise status/navigation sidebar and a pr
 
 The left menu shows live state: the runtime, a waiting question with its age, plan progress, waiting decisions and the agents working now. It stays correct while the main page is closed.
 
-Overview is the default operational screen. The active workflow is drawn as a production line with four stations: Queued, Building, In review and Delivered. Waiting questions and blocked tasks stand above it. Show only the authorized active workflow's task/phase progress; count top-level tasks once, subtasks separately. Future phases outside authorization are visible in plan detail, not included in current progress. Show next actionable decision or blocker even when no agents run. Differentiate runtime stopped/unreachable, workflow paused, waiting for owner, external job, dependency, capacity, reservation and failure. Show last meaningful event and when status was refreshed. A transient refresh failure retains prior data marked stale, never falsely shows zero active workers. Use structured health/diagnostic details on demand: engine version, liveness, MCP responsiveness, current process/container identities and relevant errors, without an LLM. Runtime start/stop/emergency controls appear in overview's runtime section; emergency controls are not the primary workflow action.
+Overview is the default operational screen. The active workflow is drawn as a production line with four stations: Queued, Building, In review and Delivered. Waiting questions, results that wait for the owner's acceptance and blocked tasks stand above it. A stopped delivery shows its reason and can be tried again from the task. Show only the authorized active workflow's task/phase progress; count top-level tasks once, subtasks separately. Future phases outside authorization are visible in plan detail, not included in current progress. Show next actionable decision or blocker even when no agents run. Differentiate runtime stopped/unreachable, workflow paused, waiting for owner, external job, dependency, capacity, reservation and failure. Show last meaningful event and when status was refreshed. A transient refresh failure retains prior data marked stale, never falsely shows zero active workers. Use structured health/diagnostic details on demand: engine version, liveness, MCP responsiveness, current process/container identities and relevant errors, without an LLM. Runtime start/stop/emergency controls appear in overview's runtime section; emergency controls are not the primary workflow action.
 
 ## 3. Task Plan Execution
 
@@ -181,7 +181,7 @@ The proposed CLI separates runtime, workflow and task commands; names below defi
 | project | show, configure, check prepared inputs |
 | plan | prepare/import, show, edit draft definitions, approve scope, start, propose/apply authorized amendment |
 | work-request | create, discuss, inspect, authorize solution, close findings |
-| workflow | show, pause, resume, cancel authorized work, record required phase/workflow owner acceptance |
+| workflow | show, pause, resume, cancel authorized work (running agents are stopped first), finish a plan without its unapproved tasks, record required phase/workflow owner acceptance |
 | task | list, show, edit definition under amendment rules, inspect evidence, request correction/review, reopen/cancel where valid, record required owner acceptance |
 | decision | list, show, answer |
 | attempt | list, show, logs, interrupt, retry when eligible |

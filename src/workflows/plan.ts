@@ -156,6 +156,14 @@ export class PlanWorkflow {
     const selected=this.selected(w.id,p.taskIds);this.validateSelected(w.id,selected);
     return this.domain.execute('workflow.approve',{id:w.id,taskIds:selected.filter(t=>!t.parentId).map(t=>t.id),authorization:p.authorization});
    });
+   case 'plan.finish':return this.atomic(()=>{
+    const w=this.plan(id()),reason=string(p.reason,'reason');this.requirePlanningSettled(w.id);
+    const top=this.tasks(w.id).filter(t=>!t.parentId&&t.status!=='CANCELLED'),rest=top.filter(t=>!t.approved);
+    if(!rest.length)throw Error('Every task of this plan is already approved');
+    if(rest.length===top.length)throw Error('Nothing is approved; cancel the plan instead');
+    for(const t of rest)this.domain.execute('task.cancel',{id:t.id,reason,removeFromScope:true,ownerAuthorized:true});
+    return this.get(w.id);
+   });
    case 'plan.start':case 'plan.resume':case 'plan.pause':{
     this.plan(id());return this.domain.execute(command.replace('plan.','workflow.'),{id:id()});
    }

@@ -14,6 +14,8 @@ const evidence=(c:Conversation)=>c.evidence&&typeof c.evidence==='object'&&!Arra
 export interface RequestProposal {solution:string;expectedOutcome:string;constraints:string[];rejectedAlternatives:string[];risks:string[];tasks:Obj[]}
 
 /** Owner-facing Work Request orchestration. All task execution is delegated to the shared Domain/Scheduler. */
+/** The owner's last word was an authorization. If its tasks are cancelled, the owner decides what happens next; nothing starts by itself. */
+const authorized=(direction?:Conversation)=>!!direction&&evidence(direction).kind==='authorization';
 export class WorkRequests {
  constructor(readonly domain:Domain,readonly scheduler:Scheduler){}
  private atomic<T>(fn:()=>T):T{
@@ -77,6 +79,7 @@ export class WorkRequests {
   const w=this.request(id,true);if(w.status!=='ACTIVE'||this.tasks(id).some(t=>t.approved))return;
   const previous=this.investigations(id);if(this.attempts(id).some(live))return;
   const direction=this.direction(id);const directionId=direction?.id;
+  if(!repeat&&authorized(direction))return;
   if(!repeat&&previous.some(a=>(a.details as Obj|undefined)?.directionId===directionId))return;
   const reports=this.reports(id).filter(r=>['report_progress','propose_work'].includes(r.action));
   const context={instruction:'Investigate read-only. Preserve evidence, facts, hypotheses, alternatives and owner direction. Do not change source. Report findings using report_progress. When proposing a correction, use propose_work with proposal {solution, expectedOutcome, constraints, rejectedAlternatives, risks, tasks:[{id,title,description,scope:{writes:[{repoId,path}],resources:[]},deliverables,acceptanceCriteria:[{id,description}],dependencies,executionMode:DIRECT,primaryAgent,contributingAgents,references,outOfScope,reviewRequirements,humanAcceptance,hostWorkAuthorized}]}. executionMode is DIRECT; humanAcceptance and hostWorkAuthorized are booleans; primaryAgent and contributingAgents are profile ids. An invalid proposal is refused with its reason: correct it and submit again. A proposal is not implementation authority. Do not create tasks or request implementation authorization through another mechanism.',request:w.description,conversation:this.conversation(id),priorFindings:reports,ownerDecisions:this.domain.execute('decision.list',{workflowId:id})};
@@ -96,7 +99,7 @@ export class WorkRequests {
    const attempt=attempts.find(a=>a.id===r.attemptId);let valid=false;try{this.proposal(r.content.proposal);valid=true;}catch{/* retain malformed suggestions as evidence, not authorizable work */}
    return {...r,authorizable:open(workflow)&&valid&&attempt?.kind==='investigation'&&attempt.status==='SUCCEEDED'&&(attempt.details as Obj|undefined)?.directionId===direction?.id&&!tasks.some(t=>t.approved)&&!attempts.some(live)};
   });
-  const pending=open(workflow)&&!tasks.some(t=>t.approved)&&!attempts.some(live)&&!this.investigations(id).some(a=>(a.details as Obj|undefined)?.directionId===direction?.id);
+  const pending=open(workflow)&&!tasks.some(t=>t.approved)&&!attempts.some(live)&&!authorized(direction)&&!this.investigations(id).some(a=>(a.details as Obj|undefined)?.directionId===direction?.id);
   let investigationBlocker:string|undefined;
   if(pending){try{this.profile(direction?optional(evidence(direction).profileId,'profileId'):undefined);}catch(e){investigationBlocker=String(e);}}
   return {workflow,conversation,attempts,tasks,reports,proposals,investigationPending:pending,investigationBlocker,decisions:this.domain.execute('decision.list',{workflowId:id}),submissions:tasks.flatMap(t=>({taskId:t.id,submissions:this.domain.execute('submission.list',{taskId:t.id}),checks:this.domain.execute('check.list',{taskId:t.id}),reviews:this.domain.execute('review.list',{taskId:t.id}),delivery:this.domain.execute('delivery.list',{taskId:t.id})}))};

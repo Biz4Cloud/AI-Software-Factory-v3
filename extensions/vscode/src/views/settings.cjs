@@ -32,7 +32,7 @@ async function projectTab(ctx,config,issues){
  const fields=(r,git)=>grid(...(r.id&&!r.isNew?[]:[help(field('Short name','id',r.id),'Tasks refer to the repository by this name.')]),field('Folder on this computer','path',r.path),select('Agents may','kind',choices([['project','Change it (project)'],['reference','Only read it (reference)']]),r.kind),
    help(field('Approved commit','baseline',r.baseline),r.kind==='reference'?'Agents read this commit.':'Work starts from this commit.'),
    git?.branches?.length?select('Branch','branch',choices([...new Set([r.git.branch,...git.branches])].map(x=>[x,x||'None'])),r.git.branch):field('Branch','branch',r.git.branch),help(field('Remote','remote',r.git.remote),'Leave empty to keep commits on this computer.'+(git?.remotes?.length?' This folder has: '+git.remotes.join(', ')+'.':'')))+
-  check('Push after each approved commit','autoPush',r.git.autoPush,'Needs a remote and a branch. Not used for a reference.')+check('A push releases to production','pushTriggersProduction',r.git.pushTriggersProduction,'Turn this on if your pipeline deploys from this branch.');
+  check('Push after each approved commit','autoPush',r.git.autoPush,'Needs a remote and a branch. Not used for a reference.')+check('A push releases to production','pushTriggersProduction',r.git.pushTriggersProduction,'Turn this on if your pipeline deploys from this branch. Factory then never pushes by itself: with automatic push also on, deliveries stop until you turn one of them off.');
  const form1=(r,git,label,other='')=>form({action:'saveRepository',id:r.isNew?'':r.id},(r.isNew?'':'<input type="hidden" name="id" value="'+esc(r.id)+'">')+fields(r,git),label,other);
  return card('Repositories',note(config.repositories.length?'Folders your agents work with. Adding or removing one here never changes the folder itself.':'No repository is connected yet. Choose the folder of your project to begin.')+
    (adding?'':'<div class="actions">'+act('Add a repository',{action:'pickRepository',reveal:'new repository'},{kind:'primary',icon:'plus'})+'</div>'))+
@@ -116,7 +116,7 @@ async function material(ctx,config){
  const discard=act('Keep the old settings',{action:'discardMaterial'});
  if(affected){
   const tasks=await ctx.command('task.list');
-  return card('This change affects '+affected.length+(affected.length===1?' task':' tasks'),'<ul>'+changes+'</ul>'+note('Their prerequisites are checked again with the new settings. Evidence they already have may no longer count.')+affected.map(id=>{const t=tasks.find(t=>t.id===id);return '<div class="choice" data-key="'+esc(id)+'"><strong>'+esc(t?.title||id)+'</strong>'+(t?tag(t.status):'')+'</div>';}).join('')+
+  return card('This change affects '+affected.length+(affected.length===1?' task':' tasks'),'<ul>'+changes+'</ul>'+note('Delivered tasks stay delivered. The tasks below are checked again with the new settings'+(tasks.some(t=>affected.includes(t.id)&&t.status==='IN_REVIEW')?'. Those in review go back to their agent, because the result was made with the old ones':'')+'.')+affected.map(id=>{const t=tasks.find(t=>t.id===id);return '<div class="choice" data-key="'+esc(id)+'"><strong>'+esc(t?.title||id)+'</strong>'+(t?tag(t.status):'')+'</div>';}).join('')+
    form({action:'applyMaterial'},field('Why is this change needed?','reason'),'Apply and check again',discard),{key:'material'});
  }
  const workflows=await ctx.command('workflow.list');

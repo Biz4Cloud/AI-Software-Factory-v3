@@ -1,5 +1,5 @@
 const {esc,icon,command,field,select,duration,endOf,details,json,heading,steps,tabs,tag}=require('../core.cjs');
-const {act,card,banner,page,wide,muted,note,facts,mono,open,reasons,taskTag,check,chips,editForm,record,when,clock,pill}=require('../ui/parts.cjs');
+const {act,card,banner,page,wide,muted,note,facts,mono,open,reasons,taskTag,check,chips,editForm,record,when,clock,pill,reasonFor}=require('../ui/parts.cjs');
 const words=require('../ui/words.cjs');
 const lines=v=>(v??[]).join('\n');
 const listFields=['references','outOfScope','deliverables','dependencies','contributingAgents','reviewRequirements'];
@@ -104,11 +104,19 @@ async function render(ctx){
  const live=attempts.some(a=>['RUNNING','QUEUED'].includes(a.status)),ended=settled.includes(t.status),flowEnded=settled.includes(w.status);
  const d={profiles,siblings,attempts,submissions,names:new Map(profiles.map(p=>[p.id,p.name])),kids:siblings.filter(c=>c.parentId===t.id),editable:!ended&&!flowEnded&&!live};
  const tabsOf=ctx.state.taskTabs??={},tab=names.includes(tabsOf[t.id])?tabsOf[t.id]:names[0];
- const ask=(label,command,kind)=>act(label,{action:'taskReason',command,taskId:t.id},{kind});
- const actions=(t.status==='COMPLETED'&&['ACTIVE','PAUSED'].includes(w.status)?ask('Reopen task','task.reopen'):'')+(t.status==='IN_REVIEW'?ask('Request a correction','task.reopen'):'')+(t.approved&&!ended&&!flowEnded?ask('Cancel task','task.cancel','danger'):'');
+ const ask=(label,command,kind)=>act(label,{action:'taskReason',command,taskId:t.id},{kind}),has=code=>entry?.reasons?.find(r=>r.code===code);
+ const actions=(t.status==='COMPLETED'&&['ACTIVE','PAUSED'].includes(w.status)?ask('Reopen task','task.reopen'):'')+(t.status==='IN_REVIEW'?ask('Request a correction','task.reopen'):'')+(!ended&&!flowEnded?ask('Cancel task','task.cancel','danger'):t.status==='CANCELLED'&&t.approved&&!flowEnded?ask('Remove from the scope','task.cancel'):'');
  const sub=act(w.title,open(w.type==='PLAN'?'plan':'requests',{planId:w.id,requestId:w.id}),{kind:'link'})+taskTag(t,entry,pending.length>0)+(!ended&&!pending.length&&entry?.reasons?.length?' '+reasons(entry.reasons,titles):'');
  let html=tabs('Task',names.map(n=>[n,{action:'taskTab',taskId:t.id,tab:n}]),tab);
  for(const q of pending)html+=banner('wait','hand',q.question,'<p>Work continues when you answer.</p>',act('Answer now',open('decisions'),{kind:'answer'}),q.id);
+ const stopped=has('DELIVERY_BLOCKED'),last=attempts.findLast(a=>a.kind==='implementation');
+ if(stopped)html+=banner('block','cross','The delivery stopped','<p>'+esc(stopped.detail||'The engine gave no reason.')+'</p><p>Correct the cause and try again. If the change itself is wrong, request a correction.</p>',act('Try the delivery again',{action:'retryDelivery',submissionId:t.submissionId},{kind:'primary',icon:'refresh'}),'delivery');
+ if(has('CONTINUATION_REQUIRED')&&last)html+=banner('block','cross','The last run ended without a result','<p>Nothing continues this task until you start another run.</p>',act('Run again',{action:'runAgain',attemptId:last.id},{kind:'primary',icon:'play'}),'again');
+ if(has('SUBTASK_CORRECTION_REQUIRED')){
+  const review=(await ctx.command('review.list',f)).at(-1),event=(await ctx.command('event.list',{workflowId:w.id,taskId:t.id})).findLast(e=>e.name==='task.reopened');
+  const found=review?.result==='FAIL'&&review.findings?(typeof review.findings==='string'?review.findings:JSON.stringify(review.findings)):event?.details?.reason||event?.reason||'';
+  html+=banner('wait','hand','The assembled result was sent back','<p class="pre">'+esc(found)+'</p><p>Choose the subtask that must change. The result is reviewed again after its correction.</p>',d.kids.filter(k=>k.status==='COMPLETED').map(k=>act('Correct '+k.title,{action:'taskReason',command:'task.reopen',taskId:k.id,value:found.slice(0,2000)})).join(''),'correct');
+ }
  html+=tab==='Evidence'?await evidence(ctx,t,d):tab==='Definition'?definition(t,d):tab==='Activity'?await activity(ctx,t,d):await history(ctx,t,d);
  return page(heading(t.title,'plan',sub),actions,html);
 }
@@ -124,11 +132,22 @@ async function handle(ctx,msg){
   if(amends&&!reason)throw Error('Say why this approved task has to change, then authorize it again.');
   await ctx.command('task.edit',{id:msg.taskId,patch,ownerAuthorized:amends,...(reason?{reason}:{})});return true;
  }
+ if(msg.action==='retryDelivery'){await ctx.command('delivery.retry',{submissionId:msg.submissionId});return true;}
+ if(msg.action==='runAgain'){
+  const reason=await reasonFor(ctx,'What should the next run do?');if(!reason)return false;
+  await ctx.command('scheduler.retryAttempt',{id:msg.attemptId,reason});return true;
+ }
  if(msg.action==='taskReason'){
-  const reason=await ctx.vscode.window.showInputBox({prompt:msg.command==='task.cancel'?'Cancel unfinished task? Enter the reason.':'Reason for targeted correction/reopening',validateInput:x=>x.trim()?null:'A reason is required'});
+  if(msg.command!=='task.cancel'){
+   const reason=await reasonFor(ctx,'What has to be corrected?',undefined,undefined,msg.value);if(!reason)return false;
+   await ctx.command(msg.command,{id:msg.taskId,reason});return true;
+  }
+  const [t,runs]=await Promise.all([ctx.command('task.get',{id:msg.taskId}),ctx.command('attempt.list',{taskId:msg.taskId})]);
+  if(runs.some(a=>['QUEUED','RUNNING'].includes(a.status)))throw Error('A run of this task is queued or running. End it in Agents & Logs first, then cancel the task.');
+  const waiting=(await ctx.command('task.list',{workflowId:t.workflowId})).filter(x=>x.dependencies?.includes(t.id)&&!settled.includes(x.status)),again=t.status==='CANCELLED';
+  const reason=await reasonFor(ctx,again?'Why is this task no longer required?':'Why do you cancel this task?',again?undefined:'Cancel '+t.title+'? It is removed from the approved scope, so the other work can finish without it.'+(waiting.length?' These tasks depend on it and cannot start until you change their dependencies: '+waiting.map(x=>x.title).join(', ')+'.':''),'Yes, cancel the task');
   if(!reason)return false;
-  if(msg.command==='task.cancel'&&await ctx.vscode.window.showWarningMessage('Cancellation does not count as accepted work and can block dependents.',{modal:true},'Cancel task')!=='Cancel task')return false;
-  await ctx.command(msg.command,{id:msg.taskId,reason});return true;
+  await ctx.command('task.cancel',{id:t.id,reason,removeFromScope:true,ownerAuthorized:true});return true;
  }
  return false;
 }

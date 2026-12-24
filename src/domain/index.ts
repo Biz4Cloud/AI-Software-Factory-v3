@@ -13,7 +13,7 @@ export interface WorkScope { description?: string; writes: WritePath[]; resource
 export interface Criterion { id: string; description: string }
 export interface Workflow extends RecordBase {
   type: 'PLAN' | 'REQUEST'; title: string; description: string; status: WorkflowStatus;
-  humanAcceptance: boolean; ownerAcceptedAt?: string; startedAt?: string; completedAt?: string;
+  humanAcceptance: boolean; ownerAcceptedAt?: string; startedAt?: string; completedAt?: string; cancelledAt?: string;
 }
 export interface Phase extends RecordBase { workflowId: string; title: string; humanAcceptance: boolean; ownerAcceptedAt?: string; completedAt?: string }
 export interface Task extends RecordBase {
@@ -22,7 +22,7 @@ export interface Task extends RecordBase {
   executionMode: 'DIRECT' | 'DECOMPOSED'; primaryAgent: string; contributingAgents: string[];
   references: string[]; outOfScope: string[]; reviewRequirements: string[]; humanAcceptance: boolean;
   requiresReview: boolean; requiredDelivery: boolean; hostWorkAuthorized: boolean; approved: boolean; status: TaskStatus;
-  startedAt?: string; completedAt?: string; submissionId?: string; ownerAcceptedSubmissionId?: string;
+  startedAt?: string; completedAt?: string; cancelledAt?: string; submissionId?: string; ownerAcceptedSubmissionId?: string;
 }
 export interface Attempt extends RecordBase {
   workflowId: string; taskId?: string; profileId: string; kind: AttemptKind; status: AttemptStatus;
@@ -32,7 +32,9 @@ export interface Decision extends RecordBase {
   workflowId: string; taskId?: string; phaseId?: string; question: string; options: string[];
   /** Explanations of individual options, and the option the asking agent recommends; recommendation is its reason. */
   optionDetails?: { label: string; description: string }[]; recommendedOption?: string;
-  recommendation?: string; evidence?: unknown; status: 'PENDING' | 'ANSWERED'; answer?: string; answeredAt?: string;
+  recommendation?: string; evidence?: unknown; status: 'PENDING' | 'ANSWERED' | 'WITHDRAWN'; answer?: string; answeredAt?: string;
+  /** The work it was about was cancelled before the owner answered. */
+  withdrawnAt?: string;
 }
 type Result = 'PASS' | 'FAIL' | 'BLOCKED' | 'NOT_RUN';
 export interface Submission extends RecordBase { workflowId: string; taskId: string; outcome: string; baseline?: unknown; changes?: unknown; evidence?: unknown; limitations?: unknown; contributorSubmissions?: string[]; candidateDigest?: string }
@@ -188,7 +190,15 @@ export class Domain {
     if(task.hostWorkAuthorized&&!parent.hostWorkAuthorized)fail('SCOPE_EXTENSION','Host work authorization exceeds parent scope');
     if (task.scope.resources.some(r => !parent.scope.resources.includes(r))) fail('SCOPE_EXTENSION','Subtask resource scope exceeds parent scope');
   }
+  /** Top-level work that the owner has neither approved nor removed. It keeps a phased plan open. */
+  private undecided(w: Workflow): Task[] { return this.tasks(w.id).filter(t => !t.approved && !t.parentId && !terminal(t)); }
+  private withdrawDecisions(workflowId: string, taskIds?: Set<string>): void {
+    for (const d of this.list<Decision>('decision',{workflowId})) if (d.status === 'PENDING' && (!taskIds || d.taskId && taskIds.has(d.taskId))) {
+      d.status = 'WITHDRAWN'; d.withdrawnAt = now(); this.put('decision',d); this.event(workflowId,'decision.withdrawn',{decisionId:d.id,taskId:d.taskId});
+    }
+  }
   private canSettle(w: Workflow): boolean {
+    if (this.undecided(w).length) return false;
     const required = this.tasks(w.id).filter(t => t.approved && !t.parentId);
     if (!required.length || required.some(t => t.status !== 'COMPLETED')) return false;
     if (this.list<Decision>('decision',{workflowId:w.id}).some(d=>d.status==='PENDING')) return false;
@@ -275,8 +285,9 @@ export class Domain {
     for(const id of ids){
       const t=this.get<Task>('task',id),w=this.get<Workflow>('workflow',t.workflowId);
       this.mutable(w);this.assertSettled(t);
-      if(t.status==='CANCELLED')continue;
-      if(t.status==='COMPLETED'||t.status==='IN_REVIEW')this.reopenTask(t,reason);
+      // Delivered work was accepted under the settings of its time and stays accepted.
+      if(terminal(t))continue;
+      if(t.status==='IN_REVIEW')this.reopenTask(t,reason);
       const current=this.get<Task>('task',id);
       if(requireOwnerAcceptance&&!current.parentId)current.humanAcceptance=true;
       this.put('task',current);
@@ -352,8 +363,9 @@ export class Domain {
       case 'workflow.cancel': {
         const w=workflow(); this.mutable(w);
         if(this.attempts(w.id).some(live)) fail('ACTIVE_ATTEMPT','Settle all attempts first');
-        for(const t of this.tasks(w.id)) if(!terminal(t)){t.status='CANCELLED';this.put('task',t);}
-        w.status='CANCELLED'; this.put('workflow',w); this.event(w.id,'workflow.cancelled',{reason:text(p.reason,'reason')}); return w;
+        for(const t of this.tasks(w.id)) if(!terminal(t)){t.status='CANCELLED';t.cancelledAt=now();this.put('task',t);}
+        this.withdrawDecisions(w.id);
+        w.status='CANCELLED'; w.cancelledAt=now(); this.put('workflow',w); this.event(w.id,'workflow.cancelled',{reason:text(p.reason,'reason')}); return w;
       }
       case 'workflow.close': {
         const w=workflow(); this.mutable(w);
@@ -367,6 +379,7 @@ export class Domain {
         const w=workflow(); this.mutable(w);
         if(!w.humanAcceptance) fail('NOT_REQUIRED','Workflow does not require human acceptance');
         if(this.list<Decision>('decision',{workflowId:w.id}).some(d=>d.status==='PENDING'))fail('OWNER_DECISION','Answer pending decisions');
+        if(this.undecided(w).length) fail('INCOMPLETE','Approve or remove the tasks that are not approved yet');
         const required=this.tasks(w.id).filter(t=>t.approved&&!t.parentId);
         if(!required.length||required.some(t=>t.status!=='COMPLETED')) fail('INCOMPLETE','Required tasks not complete');
         if(this.list<Phase>('phase',{workflowId:w.id}).some(ph=>required.some(t=>t.phaseId===ph.id)&&ph.humanAcceptance&&!ph.ownerAcceptedAt)) fail('INCOMPLETE','Required phase acceptance missing');
@@ -411,7 +424,9 @@ export class Domain {
         if(parent)this.checkChildScope(n,parent);
         for(const child of this.children(t)) this.checkChildScope(child,n);
         if(changed&&t.status==='IN_REVIEW') { n.status='IN_PROGRESS';delete n.submissionId;delete n.ownerAcceptedSubmissionId; }
-        this.put('task',n); this.event(w.id,'task.edited',{taskId:t.id,before:t,ownerAuthorized:p.ownerAuthorized,reason:p.reason}); return n;
+        this.put('task',n); this.event(w.id,'task.edited',{taskId:t.id,before:t,ownerAuthorized:p.ownerAuthorized,reason:p.reason});
+        if(n.status!==t.status)this.event(w.id,'task.reopened',{taskId:t.id,reason:'Definition changed during review'});
+        return n;
       }
       case 'task.start': return this.startTask(task());
       case 'task.submit': {
@@ -479,11 +494,19 @@ export class Domain {
       case 'task.reopen': return this.reopenTask(task(),text(p.reason,'reason'));
       case 'task.cancel': {
         const t=task(),w=this.get<Workflow>('workflow',t.workflowId);this.mutable(w);this.assertSettled(t);
-        if(terminal(t))fail('INVALID_STATE','Cannot cancel completed/cancelled task');
         const removed=bool(p.removeFromScope,'removeFromScope');
+        // A cancelled task that is still required can only be taken out of the approved scope.
+        const late=t.status==='CANCELLED'&&t.approved&&removed;
+        if(terminal(t)&&!late)fail('INVALID_STATE','Cannot cancel completed/cancelled task');
         if(removed&&!bool(p.ownerAuthorized,'ownerAuthorized'))fail('OWNER_AUTHORIZATION_REQUIRED','Removing required outcome needs amendment approval');
-        for(const child of this.children(t))if(!terminal(child)){child.status='CANCELLED';if(removed)child.approved=false;this.put('task',child);}
-        t.status='CANCELLED';if(removed)t.approved=false;this.put('task',t);this.event(w.id,'task.cancelled',{taskId:t.id,reason:text(p.reason,'reason'),removed});this.updatePhaseAndWorkflow(w);return t;
+        const reason=text(p.reason,'reason');
+        if(late){
+          for(const child of this.children(t))if(child.status==='CANCELLED'){child.approved=false;this.put('task',child);}
+          t.approved=false;this.put('task',t);this.event(w.id,'task.removedFromScope',{taskId:t.id,reason});this.updatePhaseAndWorkflow(w);return t;
+        }
+        this.withdrawDecisions(w.id,new Set([t.id,...this.children(t).map(c=>c.id)]));
+        for(const child of this.children(t))if(!terminal(child)){child.status='CANCELLED';child.cancelledAt=now();if(removed)child.approved=false;this.put('task',child);}
+        t.status='CANCELLED';t.cancelledAt=now();if(removed)t.approved=false;this.put('task',t);this.event(w.id,'task.cancelled',{taskId:t.id,reason,removed});this.updatePhaseAndWorkflow(w);return t;
       }
       case 'attempt.create': {
         const w=this.get<Workflow>('workflow',text(p.workflowId,'workflowId'));this.mutable(w);
@@ -553,7 +576,7 @@ export class Domain {
       }
       case 'decision.answer': {
         const d=this.get<Decision>('decision',id());this.mutable(this.get<Workflow>('workflow',d.workflowId));
-        if(d.status!=='PENDING')fail('INVALID_STATE','Decision already answered');
+        if(d.status!=='PENDING')fail('INVALID_STATE',d.status==='WITHDRAWN'?'The work this question was about has been cancelled':'Decision already answered');
         d.answer=text(p.answer,'answer');d.answeredAt=now();d.status='ANSWERED';this.put('decision',d);this.event(d.workflowId,'decision.answered',{decisionId:d.id,taskId:d.taskId});this.updatePhaseAndWorkflow(this.get<Workflow>('workflow',d.workflowId));return d;
       }
       default:fail('UNKNOWN_COMMAND',command);

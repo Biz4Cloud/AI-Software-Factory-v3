@@ -2,7 +2,7 @@ const {esc,duration,details,heading,field}=require('../core.cjs');
 const {act,card,page,muted,note,open,pill,record,when,wide}=require('../ui/parts.cjs');
 async function render(ctx){
  const [decisions,tasks,workflows]=await Promise.all([ctx.command('decision.list'),ctx.command('task.list'),ctx.command('workflow.list')]);
- const waiting=decisions.filter(d=>d.status==='PENDING').sort((a,b)=>a.createdAt.localeCompare(b.createdAt)),answered=decisions.filter(d=>d.status!=='PENDING').reverse();
+ const waiting=decisions.filter(d=>d.status==='PENDING'&&!['COMPLETED','CANCELLED'].includes(workflows.find(w=>w.id===d.workflowId)?.status)).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)),answered=decisions.filter(d=>d.status==='ANSWERED').reverse();
  const flow=d=>workflows.find(w=>w.id===d.workflowId)?.title||d.workflowId;
  const link=t=>act(t.title,open('task',{taskId:t.id}),{kind:'link'});
  const affected=d=>{
