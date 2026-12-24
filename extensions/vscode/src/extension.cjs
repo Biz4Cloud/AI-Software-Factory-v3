@@ -26,7 +26,7 @@ function activate(context){
  const config=()=>{const c=vscode.workspace.getConfiguration('factory');return {cliPath:c.get('cliPath'),nodePath:c.get('nodePath'),dataHome:c.get('dataHome'),refreshSeconds:c.get('refreshSeconds',8)};};
  const client=new Client(config);
  const saved=context.workspaceState.get('factory.ui',{});
- const state={view:'overview',dirty:false,...saved.selected},memory=saved.sections||{};
+ const state={view:'overview',dirty:false,taskTabs:{},...saved.selected},memory=saved.sections||{};
  const remember=()=>void context.workspaceState.update('factory.ui',{selected:Object.fromEntries(kept.map(k=>[k,state[k]])),sections:memory});
  const main=surface(),side=surface();
  let panel,sideView,timer,busy=false,rendering=false,generation=0,lastRefresh='',message,renderAgain=false,queued,shown,resend=false,sideShown;

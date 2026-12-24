@@ -1,37 +1,57 @@
-const {esc,button,command,section,table,form,checkbox,reasons,tag,details,json,duration,heading}=require('../core.cjs');
+const {esc,icon,command,details,json,duration,heading,steps,table,tag}=require('../core.cjs');
+const {act,run,press,card,banner,page,muted,note,mono,open,reasons,taskTag,picker,record}=require('../ui/parts.cjs');
+const accepted=tasks=>{const top=tasks.filter(t=>t.approved&&!t.parentId&&t.status!=='CANCELLED');return top.length>0&&top.every(t=>t.status==='COMPLETED');};
+const bar=tasks=>'<span class="bar" aria-hidden="true">'+tasks.slice(0,24).map(tone=>'<i class="'+tone+'"></i>').join('')+'</span>';
+
 async function render(ctx){
  const plans=await ctx.command('plan.list');
  const chosen=plans.find(x=>x.id===ctx.state.planId)||plans.find(x=>x.status==='ACTIVE')||plans.at(-1);
  ctx.state.planId=chosen?.id;
- let html=heading('Task Plan','plan')+'<div class="actions">'+button('Import plan',{action:'importPlan'})+plans.map(p=>button(p.title,{action:'navigate',view:'plan',planId:p.id},{secondary:p.id!==chosen?.id})).join('')+'</div>';
- if(!chosen)return html+'<p>Import the prepared project Task Plan Markdown or JSON definitions.</p>';
- const plan=await ctx.command('plan.progress',{id:chosen.id});
- const w=plan.workflow,eligible=new Map(plan.eligibility.map(x=>[x.id,x]));
- html+=section(w.title,tag(w.status)+' <span class="muted">Elapsed '+duration(w.startedAt,w.completedAt)+'</span><p>Source: '+esc(plan.source?.sourceRef||'Not recorded')+'</p>'+
-  (plan.source?.source?details('View imported source','<pre>'+esc(plan.source.source)+'</pre>'):'')+
-  '<div class="actions">'+(w.status==='DRAFT'?command('Prepare with Planning','plan.prepare',{id:w.id}):'')+(w.status==='APPROVED'?command('Start approved work','plan.start',{id:w.id}):'')+(w.status==='ACTIVE'?command('Pause workflow','plan.pause',{id:w.id}):'')+(w.status==='PAUSED'?command('Resume workflow','plan.resume',{id:w.id}):'')+'</div>');
- if(plan.planningAttempts.length)html+=section('Planning sessions',table(['Profile','Status','Elapsed','Reason'],plan.planningAttempts.map(a=>[esc(a.profileId),tag(a.status),duration(a.startedAt,a.endedAt),esc(a.reason||'—')])));
- if(plan.proposals.length)html+=section('Planning proposals',plan.proposals.map(r=>details(r.content.reason||'Proposed definitions',json(r.content.proposal)+(w.status==='DRAFT'?command('Apply new draft definitions','plan.apply',{id:w.id,proposalId:r.id}):''),r.id)).join(''));
- if(plan.decisions.some(d=>d.status==='PENDING'))html+=section('Unresolved decisions',plan.decisions.filter(d=>d.status==='PENDING').map(d=>'<p>'+esc(d.question)+'</p>').join('')+button('Open decisions',{action:'navigate',view:'decisions'}));
- const rows=[];
- for(const phase of [...plan.phases,{id:undefined,title:'Unassigned phase'}]){
-  const top=plan.tasks.filter(t=>t.phaseId===phase.id&&!t.parentId);
+ const importButton=act('Import plan',{action:'importPlan'},{kind:chosen?'secondary':'primary'});
+ if(!chosen)return page(heading('Task Plan','plan'),importButton,'<div class="empty"><h2>No plan yet</h2><p>Import the prepared task plan of the project, as Markdown or as JSON definitions. Nothing runs until you approve it.</p></div>');
+ const plan=await ctx.command('plan.progress',{id:chosen.id}),w=plan.workflow;
+ const entries=new Map(plan.eligibility.map(x=>[x.id,x])),titles=new Map(plan.tasks.map(t=>[t.id,t.title]));
+ const pending=plan.decisions.filter(d=>d.status==='PENDING'),asked=new Set(pending.map(d=>d.taskId));
+ const names=new Map((await ctx.command('project.profiles')).map(p=>[p.id,p.name]));
+ const approvable=['DRAFT','APPROVED','ACTIVE','PAUSED'].includes(w.status);
+ const control=(w.status==='DRAFT'?run('Prepare with Planning','plan.prepare',{id:w.id}):'')+(w.status==='APPROVED'?run('Start approved work','plan.start',{id:w.id},{kind:'primary',icon:'play'}):'')+(w.status==='ACTIVE'?run('Pause work','plan.pause',{id:w.id},{icon:'pause'}):'')+(w.status==='PAUSED'?run('Resume work','plan.resume',{id:w.id},{kind:'primary',icon:'play'}):'');
+ const labels=['Prepared','Scope approved','Running',w.humanAcceptance?'Accepted by you':'Completed'];
+ const at=w.status==='COMPLETED'?4:w.status==='CANCELLED'?0:w.status==='DRAFT'?(plan.tasks.length?1:0):w.status==='APPROVED'?2:accepted(plan.tasks)?3:2;
+ let html='<div class="toolbar">'+picker('Plan',plans.map(p=>[p.id,p.title+', '+p.status.toLowerCase()]),chosen.id,open('plan'),'planId')+(w.status==='CANCELLED'?tag(w.status):steps(labels,at))+'</div>';
+ for(const d of pending)html+=banner('wait','hand',d.question,d.taskId?'<p>'+esc(titles.get(d.taskId)||d.taskId)+'</p>':'',act('Answer now',open('decisions'),{kind:'answer'}),d.id);
+ if(w.humanAcceptance&&!w.ownerAcceptedAt&&accepted(plan.tasks))html+=banner('wait','check','Everything approved is delivered','<p>Accept the plan to complete it.</p>',command('Accept workflow','workflow.accept',{id:w.id}),'accept');
+ const planning=plan.planningAttempts.filter(a=>['QUEUED','RUNNING'].includes(a.status));
+ if(planning.length)html+=banner('queue','clock','Planning is running','<p>It reads the plan and proposes task definitions. '+duration(planning[0].startedAt)+'</p>',act('Open log',open('agents',{attemptId:planning[0].id})),'planning');
+ const unassigned={id:undefined,title:plan.phases.length?'Tasks without a phase':'Tasks'},groups=[...plan.phases,unassigned];
+ for(const phase of groups){
+  const top=plan.tasks.filter(t=>t.phaseId===phase.id&&!t.parentId&&(t.approved||t.status==='CANCELLED'));
   if(!top.length)continue;
-  rows.push(['', '<strong>'+esc(phase.title)+'</strong>','','',phase.humanAcceptance&&!phase.ownerAcceptedAt&&top.filter(t=>t.approved).length&&top.filter(t=>t.approved).every(t=>t.status==='COMPLETED')?command('Accept phase','phase.accept',{id:phase.id}):'']);
-  for(const t of top.flatMap(t=>[t,...plan.tasks.filter(c=>c.parentId===t.id)])){
-   const entry=eligible.get(t.id);
-   const pick=!t.parentId&&!t.approved&&t.status!=='CANCELLED'?'<input aria-label="Select '+esc(t.id)+'" type="checkbox" name="taskIds" value="'+esc(t.id)+'" data-kind="list">':'';
-   rows.push([pick,button((t.parentId?'↳ ':'')+t.id+' · '+t.title,{action:'navigate',view:'task',taskId:t.id},{secondary:true}),tag(!t.approved&&t.status==='PENDING'?'DRAFT':entry?.state==='TERMINAL'?t.status:entry?.state||t.status),esc(t.primaryAgent)+' · '+duration(t.startedAt,t.completedAt),reasons(entry?.reasons)]);
-  }
+  const counted=top.filter(t=>t.status!=='CANCELLED');
+  const rows=top.flatMap(t=>[t,...plan.tasks.filter(c=>c.parentId===t.id)]).map(t=>{
+   const entry=entries.get(t.id),ended=['COMPLETED','CANCELLED'].includes(t.status);
+   return [(t.parentId?'<span class="child">':'<span>')+press('<strong>'+esc(t.title)+'</strong><small class="mono">'+esc(t.id)+'</small>',open('task',{taskId:t.id}))+'</span>',taskTag(t,entry,asked.has(t.id)),esc(names.get(t.primaryAgent)||t.primaryAgent),t.startedAt?duration(t.startedAt,t.completedAt):'',ended?'':asked.has(t.id)?act('Answer the question',open('decisions'),{kind:'link'}):entry?.reasons?.length?reasons(entry.reasons,titles):t.status==='IN_REVIEW'?'Review, then commit':'Submit for review'];
+  });
+  const tones=counted.map(t=>t.status==='COMPLETED'?'done':asked.has(t.id)?'wait':t.status==='IN_REVIEW'?'review':t.status==='IN_PROGRESS'?'build':'queue');
+  const accept=phase.humanAcceptance&&!phase.ownerAcceptedAt&&accepted(top)?command('Accept phase','phase.accept',{id:phase.id}):'';
+  html+=card(phase.title,table(['Task','Status','Agent','Elapsed','What happens next'],rows),{key:'phase '+(phase.id||''),right:'<span class="actions">'+bar(tones)+muted(counted.filter(t=>t.status==='COMPLETED').length+' of '+counted.length+' delivered')+accept+'</span>'});
  }
- const content=table(['Scope','Task','Status','Agent / elapsed','Reason / action'],rows);
- html+=section('Task scope',rows.length?(['DRAFT','APPROVED','ACTIVE','PAUSED'].includes(w.status)?form({action:'approvePlan',planId:w.id},content,'Approve selected scope'):content):'<p>No task definitions. Prepare the plan, then apply a proposal.</p>');
- if(w.humanAcceptance&&!w.ownerAcceptedAt&&plan.tasks.filter(t=>t.approved&&!t.parentId).length&&plan.tasks.filter(t=>t.approved&&!t.parentId).every(t=>t.status==='COMPLETED'))html+=command('Accept workflow','workflow.accept',{id:w.id});
- return html;
+ const waiting=groups.map(phase=>[phase,plan.tasks.filter(t=>t.phaseId===phase.id&&!t.parentId&&!t.approved&&t.status!=='CANCELLED')]).filter(([,list])=>list.length);
+ if(waiting.length){
+  const row=t=>'<div class="choice" data-key="'+esc(t.id)+'">'+(approvable?'<label class="checkbox"><input type="checkbox" name="taskIds" data-kind="list" value="'+esc(t.id)+'"><span><b>'+esc(t.title)+'</b><small class="mono">'+esc((t.scope?.writes||[]).map(x=>x.path).join(', ')||'Changes no files')+'</small></span></label>':'<span class="grow">'+esc(t.title)+'</span>')+act('Review definition',open('task',{taskId:t.id}),{kind:'link'})+'</div>';
+  const list=waiting.map(([phase,tasks])=>'<fieldset data-key="'+esc(phase.id||'none')+'"><legend>'+esc(phase.title)+'</legend>'+(approvable&&tasks.length>1?'<label class="checkbox"><input type="checkbox" data-all><span class="muted">All '+tasks.length+' tasks</span></label>':'')+tasks.map(row).join('')+'</fieldset>').join('');
+  html+=card('Not approved yet',approvable?'<form data-message="'+esc(JSON.stringify({action:'approvePlan',planId:w.id}))+'">'+list+'<div class="actions"><button type="submit">Approve selected tasks</button></div></form>':list,{key:'scope',cls:'dashed',right:muted('Nothing here runs until you approve it')});
+ }
+ if(!plan.tasks.length)html+=card('No task definitions',note('Prepare the plan with the Planning agent, then apply its proposal.'));
+ if(plan.proposals.length)html+=card('Planning proposals',plan.proposals.map(r=>details(r.content.reason||'Proposed definitions',json(r.content.proposal)+(w.status==='DRAFT'?command('Apply new draft definitions','plan.apply',{id:w.id,proposalId:r.id}):''),r.id)).join(''));
+ if(plan.planningAttempts.length)html+=details('Planning sessions',table(['Agent','Status','Elapsed','Reason'],plan.planningAttempts.map(a=>[act(names.get(a.profileId)||a.profileId,open('agents',{attemptId:a.id})),tag(a.status),duration(a.startedAt,a.endedAt),esc(a.reason||'')])));
+ if(plan.source?.source)html+=details('Imported source','<p class="mono">'+esc(plan.source.sourceRef||'')+'</p><pre>'+esc(plan.source.source)+'</pre>');
+ const from=String(plan.source?.sourceRef||'').split(/[\\/]/).at(-1);
+ let file=from;try{file=decodeURIComponent(from);}catch{/* shown as recorded */}
+ return page(heading(w.title,'plan',esc((file?'From '+file:'Task plan')+(w.startedAt?', '+(w.completedAt?'took ':'running for ')+duration(w.startedAt,w.completedAt):''))),importButton+control,html);
 }
 async function handle(ctx,msg){
  if(msg.action!=='approvePlan')return false;
- if(!msg.values?.taskIds?.length)throw Error('Select one or more unapproved top-level tasks.');
+ if(!msg.values?.taskIds?.length)throw Error('Select one or more tasks to approve.');
  await ctx.command('plan.approve',{id:msg.planId,taskIds:msg.values.taskIds});
  return true;
 }

@@ -88,6 +88,8 @@ document.addEventListener('change',e=>{
  const s=e.target;if(!s.matches('select[data-pick]'))return;
  const message={...JSON.parse(s.dataset.message),[s.dataset.pick]:s.value};resetFields();tell(message);
 });
+// One box ticks every task of its group.
+document.addEventListener('change',e=>{if(e.target.matches('input[data-all]'))for(const box of e.target.closest('fieldset').querySelectorAll('input[name]'))box.checked=e.target.checked;});
 document.addEventListener('submit',e=>{
  const form=e.target.closest('form[data-message]');if(!form)return;e.preventDefault();
  try{

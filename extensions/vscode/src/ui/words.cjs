@@ -19,4 +19,12 @@ const reason=(r,titles)=>{
 };
 const kinds={planning:'Planning',investigation:'Investigation',coordination:'Coordination',implementation:'Implementation',assistance:'Assistance',verification:'Review'};
 const kind=k=>kinds[k]||plain(k);
-module.exports={plain,reason,kind};
+/** Title and tone of a recorded event; `by` groups the history: the owner's actions, agent work and reviews. */
+const events={
+ 'task.created':['Task prepared','queue','plan','agent'],'task.edited':['Definition changed','teal','settings','you'],'task.started':['Work started','build','play','agent'],'task.submitted':['Result submitted','review','eye','agent'],
+ 'task.accepted':['Task completed','done','check','agent'],'task.ownerAccepted':['You accepted the result','done','check','you'],'task.reopened':['Sent back for correction','wait','refresh','you'],'task.cancelled':['Task cancelled','block','cross','you'],'task.configurationRevalidated':['Checked again after a settings change','teal','settings','you'],
+ 'workflow.approved':['You approved this task','done','check','you'],'attempt.queued':['Run queued','queue','clock','agent'],'attempt.started':['Run started','build','play','agent'],'attempt.finished':['Run ended','queue','stop','agent'],
+ 'decision.created':['Asked you a question','wait','hand','agent'],'decision.answered':['You answered','done','check','you']
+};
+const event=name=>events[name]||[plain(name.replace('.',' ')),'queue','dash','agent'];
+module.exports={event,plain,reason,kind};

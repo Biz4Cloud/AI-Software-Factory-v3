@@ -1,4 +1,6 @@
-const {esc,button,command,section,table,form,field,checkbox,select,reasons,tag,details,json,duration,heading}=require('../core.cjs');
+const {esc,icon,command,field,select,duration,details,json,heading,steps,tabs,tag}=require('../core.cjs');
+const {act,card,banner,page,wide,muted,note,facts,mono,open,reasons,taskTag,check,editForm,record,when,clock,pill}=require('../ui/parts.cjs');
+const words=require('../ui/words.cjs');
 const lines=v=>(v??[]).join('\n');
 const listFields=['references','outOfScope','deliverables','dependencies','contributingAgents','reviewRequirements'];
 const makePatch=v=>{
@@ -12,74 +14,115 @@ function rowEditor(label,group,fields,values){
  const row=(item={})=>'<div class="editor-row" data-row>'+fields.map(([key,caption,multiline])=>'<label><span>'+esc(caption)+'</span>'+(multiline?'<textarea data-member="'+esc(key)+'">'+esc(item[key]??'')+'</textarea>':'<input data-member="'+esc(key)+'" value="'+esc(item[key]??'')+'">')+'</label>').join('')+'<button class="secondary" type="button" data-row-remove>Remove</button></div>';
  return '<fieldset data-rows="'+esc(group)+'"><legend>'+esc(label)+'</legend><div data-row-list>'+values.map(row).join('')+'</div><template>'+row()+'</template><button class="secondary" type="button" data-row-add>Add row</button></fieldset>';
 }
-async function render(ctx){
- if(!ctx.state.taskId)return heading('Task detail','plan')+'<p>Choose a task from the plan or request.</p>';
- const t=await ctx.command('task.get',{id:ctx.state.taskId});
- const f={taskId:t.id};
- const [profiles,w,schedule,attempts,submissions,checks,reviews,deliveries,decisions,children,events,allReports]=await Promise.all([
-  ctx.command('project.profiles'),ctx.command('workflow.get',{id:t.workflowId}),ctx.command('scheduler.status'),ctx.command('attempt.list',f),ctx.command('submission.list',f),ctx.command('check.list',f),ctx.command('review.list',f),ctx.command('delivery.list',f),ctx.command('decision.list',f),ctx.command('task.list',{workflowId:t.workflowId}),ctx.command('event.list',f),ctx.command('scheduler.reports')
- ]);
- const reports=allReports.filter(r=>r.taskId===t.id||attempts.some(a=>a.id===r.attemptId));
- const issues=(schedule.issues??[]).filter(i=>i.taskId===t.id);
- const status=schedule.tasks.find(s=>s.id===t.id);
- const choices=profiles.filter(p=>p.enabled&&['development','devops'].includes(p.role)).map(p=>({label:p.name+' · '+p.id,value:p.id}));
- if(!choices.some(p=>p.value===t.primaryAgent))choices.push({label:t.primaryAgent+' (unavailable)',value:t.primaryAgent});
- let html='<div class="actions">'+button('Back to workflow',{action:'navigate',view:w.type==='PLAN'?'plan':'requests',planId:w.id,requestId:w.id},{secondary:true})+'</div>'+heading(t.id+' · '+t.title,'plan')+tag(!t.approved&&t.status==='PENDING'?'DRAFT':t.status)+' · '+duration(t.startedAt,t.completedAt)+'<p>Eligibility: '+esc(status?.state||'Unknown')+' · '+reasons(status?.reasons)+'</p>';
- const definition=field('Task ID','id',t.id,{readonly:true})+field('Title','title',t.title)+field('Description','description',t.description,{multiline:true})+
- field('References (one per line)','references',lines(t.references),{multiline:true,kind:'lines'})+
- field('Scope description','scopeDescription',t.scope.description??'',{multiline:true})+
- rowEditor('Repository write paths','scopeWrites',[['repoId','Repository ID'],['path','Relative path']],t.scope.writes??[])+
- field('Exclusive resources (one per line)','scopeResources',lines(t.scope.resources),{multiline:true,kind:'lines'})+
- field('Out of scope (one per line)','outOfScope',lines(t.outOfScope),{multiline:true,kind:'lines'})+
- field('Deliverables (one per line)','deliverables',lines(t.deliverables),{multiline:true,kind:'lines'})+
- rowEditor('Acceptance criteria','acceptanceCriteria',[['id','Criterion ID'],['description','Observable outcome',true]],t.acceptanceCriteria??[])+
- field('Dependencies (task IDs, one per line)','dependencies',lines(t.dependencies),{multiline:true,kind:'lines'})+
- select('Execution mode','executionMode',[{value:'DIRECT',label:'Direct'},{value:'DECOMPOSED',label:'Decomposed'}],t.executionMode)+
- select('Primary agent','primaryAgent',choices,t.primaryAgent)+
- field('Contributing profile IDs (one per line)','contributingAgents',lines(t.contributingAgents),{multiline:true,kind:'lines'})+
- field('Review requirements (one per line)','reviewRequirements',lines(t.reviewRequirements),{multiline:true,kind:'lines'})+
- checkbox('Require human acceptance','humanAcceptance',t.humanAcceptance)+
- checkbox('Authorize native host work (only when needed by the selected profile)','hostWorkAuthorized',t.hostWorkAuthorized);
- const editable=!['COMPLETED','CANCELLED'].includes(t.status)&&!['COMPLETED','CANCELLED'].includes(w.status)&&!attempts.some(a=>['RUNNING','QUEUED'].includes(a.status));
- html+=section('Definition',editable?form({action:'saveTask',taskId:t.id,updatedAt:t.updatedAt},definition,'Save definition')+button('Cancel edits',{action:'discard'},{secondary:true}):json(makePatch(t))+'<p class="muted">Settle active attempts or explicitly reopen accepted work before editing.</p>');
- if(profiles.length)html+=details('Available contributing profiles',profiles.filter(p=>p.enabled).map(p=>'<p>'+esc(p.id+' — '+p.name)+'</p>').join(''));
- const kids=children.filter(c=>c.parentId===t.id);
- if(kids.length)html+=section('Subtasks',table(['Task','State','Elapsed'],kids.map(c=>[button(c.id+' · '+c.title,{action:'navigate',view:'task',taskId:c.id}),tag(c.status),duration(c.startedAt,c.completedAt)])));
- html+=section('Activity',attempts.length?table(['Attempt','Profile / role','Status','Elapsed','Reason'],attempts.map(a=>[button(a.id,{action:'navigate',view:'agents',attemptId:a.id},{secondary:true}),esc(a.profileId+' · '+a.kind),esc(a.status),duration(a.startedAt,a.endedAt),esc(a.reason||'—')])):'No attempts yet');
- if(reports.length)html+=section('Progress and comments',reports.map(r=>details(r.action+' · '+r.createdAt,json(r.content))).join(''));
- if(issues.length)html+=section('Issues',issues.map(i=>details(i.category+' · '+i.status,json(i),i.id)).join(''));
- if(decisions.length)html+=section('Decisions',decisions.map(d=>'<p>'+esc(d.question)+' — '+esc(d.status)+'</p>').join('')+button('Open decisions',{action:'navigate',view:'decisions'}));
- const current=submissions.find(s=>s.id===t.submissionId);
- const matching=checks.filter(c=>c.submissionId===current?.id);
- const review=reviews.filter(r=>r.submissionId===current?.id).at(-1);
- const delivery=deliveries.filter(d=>d.submissionId===current?.id).at(-1);
- html+=section('Acceptance evidence',table(['Criterion','Result','Evidence'],t.acceptanceCriteria.map(c=>{const result=matching.filter(k=>k.criterionId===c.id).at(-1);return[esc(c.id+' · '+c.description),tag(result?.result||'NOT RUN'),result?.evidence!==undefined?json(result.evidence):'—'];})));
- html+=section('Submission',current?json(current):'No current submission')+
- section('Review and delivery','<p>Independent review: '+esc(t.requiresReview?(review?.result||'Pending'):'Not required')+'</p>'+(review?json(review):'')+'<p>Delivery: '+esc(t.requiredDelivery?(delivery?.result||'Pending'):'Not required')+'</p>'+(delivery?json(delivery):''));
- const evidenceReady=!!current&&(!(t.scope.writes.length||t.requiredDelivery)||!!current.candidateDigest)&&t.acceptanceCriteria.every(c=>matching.filter(k=>k.criterionId===c.id).at(-1)?.result==='PASS')&&(!t.requiresReview||review?.result==='PASS');
- if(t.status==='IN_REVIEW'&&t.humanAcceptance&&t.ownerAcceptedSubmissionId!==t.submissionId&&evidenceReady)html+='<p>Required evidence is ready for owner acceptance. '+(t.requiredDelivery?'Git delivery follows this approval.':'The engine records completion after applicable requirements are satisfied.')+'</p>'+command('Record owner acceptance','task.ownerAccept',{id:t.id,submissionId:t.submissionId});
- if(t.status==='COMPLETED'&&['ACTIVE','PAUSED'].includes(w.status))html+=button('Reopen accepted task',{action:'taskReason',command:'task.reopen',taskId:t.id},{secondary:true});
- if(t.status==='IN_REVIEW')html+=button('Request targeted correction',{action:'taskReason',command:'task.reopen',taskId:t.id},{secondary:true});
- if(t.approved&&!['COMPLETED','CANCELLED'].includes(t.status)&&!['COMPLETED','CANCELLED'].includes(w.status))html+=button('Cancel task',{action:'taskReason',command:'task.cancel',taskId:t.id},{secondary:true});
- html+=details('Historical records',json({submissions,checks,reviews,deliveries,events}));
+const names=['Evidence','Definition','Activity','History'];
+const settled=['COMPLETED','CANCELLED'];
+
+function definition(t,{profiles,siblings,editable}){
+ const agents=profiles.filter(p=>p.enabled&&['development','devops'].includes(p.role)).map(p=>({label:p.name,value:p.id}));
+ if(!agents.some(p=>p.value===t.primaryAgent))agents.push({label:t.primaryAgent+' (unavailable)',value:t.primaryAgent});
+ // Known choices keep their recorded order first, so an untouched list is not a change.
+ const pick=(label,name,chosen,all)=>{const known=new Map(all);return '<fieldset><legend>'+esc(label)+'</legend>'+([...chosen.map(id=>[id,known.get(id)||[id,'No longer available']]),...all.filter(([id])=>!chosen.includes(id))].map(([id,[text,help]])=>check(text,name,chosen.includes(id),help,id)).join('')||note('Nothing to choose from.'))+'</fieldset>';};
+ const list=(label,name,value,help='')=>field(label,name,lines(value),{multiline:true,kind:'lines'})+(help?note(help):'');
+ const main=card('What to build',field('Task ID','id',t.id,{readonly:true})+field('Title','title',t.title)+field('Description','description',t.description,{multiline:true})+list('Deliverables, one per line','deliverables',t.deliverables)+list('References, one per line','references',t.references))+
+  card('Done when',rowEditor('Acceptance criteria','acceptanceCriteria',[['id','ID'],['description','Observable outcome',true]],t.acceptanceCriteria??[]))+
+  card('Where it may write',rowEditor('Files and folders','scopeWrites',[['repoId','Repository'],['path','Path in the repository']],t.scope.writes??[])+field('Scope in words','scopeDescription',t.scope.description??'',{multiline:true})+list('Out of scope, one per line','outOfScope',t.outOfScope)+list('Exclusive resources, one per line','scopeResources',t.scope.resources,'No other task runs while one of these is in use, for example a shared test database.'),{right:muted('Everything else is read-only')});
+ const aside=card('Who does it',select('Main agent','primaryAgent',agents,t.primaryAgent)+pick('May also help','contributingAgents',t.contributingAgents??[],profiles.filter(p=>p.enabled).map(p=>[p.id,[p.name,'']]))+select('How the work is done','executionMode',[{value:'DIRECT',label:'One agent, directly'},{value:'DECOMPOSED',label:'Split into subtasks'}],t.executionMode))+
+  card('Starts after',pick('Tasks that must be completed first','dependencies',t.dependencies??[],siblings.filter(x=>x.id!==t.id&&x.parentId===t.parentId&&x.status!=='CANCELLED').map(x=>[x.id,[x.title,words.plain(x.status)]])))+
+  card('Before it is delivered',list('Ask the reviewer to check, one per line','reviewRequirements',t.reviewRequirements)+check('I accept it myself','humanAcceptance',t.humanAcceptance,'The task waits for you after the review passes.')+check('Allow work outside the container','hostWorkAuthorized',t.hostWorkAuthorized,'Only when the main agent needs this computer directly.'));
+ const body=wide(main,aside);
+ if(!editable)return banner('queue','pause',settled.includes(t.status)?'This task has ended':'Read-only while an agent works on it','<p>'+(settled.includes(t.status)?'Reopen it to change its definition.':'Interrupt the run in Agents & Logs, or wait until it ends.')+'</p>','','locked')+'<fieldset class="plain" disabled>'+body+'</fieldset>';
+ return editForm({action:'saveTask',taskId:t.id,updatedAt:t.updatedAt},body,t.approved?
+  {label:'Authorize and save',hint:'This task is approved. Changing what it does asks for your authorization.',extra:'<p>This task is approved. If you change what it does, evidence for the old definition no longer counts.</p>'+field('Why is this change needed?','amendmentReason')}:
+  {label:'Save definition',hint:'You approve this definition later, in the plan.'});
+}
+const diffView=text=>'<pre class="diff">'+text.split('\n').map(l=>{const c=/^(\+\+\+|---|diff |index |new file|deleted file)/.test(l)?'muted':l[0]==='+'?'on-done':l[0]==='-'?'on-block':l.startsWith('@@')?'on-build':'';return c?'<span class="'+c+'">'+esc(l)+'</span>':esc(l);}).join('\n')+'</pre>';
+async function changesCard(ctx,t){
+ let c;try{c=await ctx.command('delivery.changes',{taskId:t.id});}catch(e){return card('Submitted change',note(String(e.message||e)));}
+ const files=(c.repositories||[]).flatMap(r=>r.files.map(f=>({...f,repoId:r.repoId})));
+ if(!c.available)return card('Submitted change',note(c.reason||'Nothing has been submitted yet.'));
+ if(!files.length)return card('Submitted change',note('The submission changes no files.'));
+ const o=ctx.state.openDiff,several=c.repositories.length>1;
+ const rows=await Promise.all(files.map(async f=>{
+  const shown=o?.taskId===t.id&&o.repoId===f.repoId&&o.path===f.path;let body='';
+  if(shown){const d=await ctx.command('delivery.changes',{taskId:t.id,repoId:f.repoId,path:f.path});body=d.diff?diffView(d.diff)+(d.truncated?note('The rest of this change is too long to show here.'):''):note(f.binary?'This is a binary file.':d.reason||'No text to show.');}
+  return '<div class="file" data-key="'+esc(f.repoId+' '+f.path)+'"><button type="button" class="press" aria-expanded="'+shown+'" data-message="'+esc(JSON.stringify({action:'diff',taskId:t.id,repoId:f.repoId,path:f.path}))+'"><span class="grow mono">'+esc((several?f.repoId+': ':'')+f.path)+'</span><span class="muted">'+words.plain(f.change)+'</span>'+(f.binary?'':'<span class="mono"><span class="on-done">+'+f.added+'</span> <span class="on-block">-'+f.removed+'</span></span>')+'</button>'+body+'</div>';
+ }));
+ return card('Submitted change',rows.join(''),{right:muted(files.length+(files.length===1?' file':' files'))});
+}
+async function evidence(ctx,t,d){
+ const f={taskId:t.id},[checks,reviews,deliveries,changes]=await Promise.all([ctx.command('check.list',f),ctx.command('review.list',f),ctx.command('delivery.list',f),changesCard(ctx,t)]);
+ const current=d.submissions.find(s=>s.id===t.submissionId),last=(list,test=()=>true)=>list.filter(x=>x.submissionId===current?.id&&test(x)).at(-1);
+ const review=last(reviews),delivery=last(deliveries),results=t.acceptanceCriteria.map(c=>[c,last(checks,k=>k.criterionId===c.id)]);
+ const passed=results.filter(([,r])=>r?.result==='PASS').length;
+ const ready=!!current&&(!(t.scope.writes.length||t.requiredDelivery)||!!current.candidateDigest)&&passed===results.length&&(!t.requiresReview||review?.result==='PASS');
+ const own=t.humanAcceptance&&t.ownerAcceptedSubmissionId!==t.submissionId;
+ let html='';
+ if(t.status==='IN_REVIEW'&&own&&ready)html+=banner('wait','check','Ready for you to accept','<p>'+(t.requiredDelivery?'The engine commits it after you accept.':'The task completes after you accept.')+'</p>',command('Accept result','task.ownerAccept',{id:t.id,submissionId:t.submissionId}),'accept');
+ const labels=['Approved','Built',...(t.requiresReview?['Independent review']:[]),...(t.humanAcceptance?['Accepted by you']:[]),t.requiredDelivery?'Committed':'Completed'];
+ const at=t.status==='COMPLETED'?labels.length:!t.approved?0:t.status!=='IN_REVIEW'?1:t.requiresReview&&review?.result!=='PASS'?2:own?labels.indexOf('Accepted by you'):labels.length-1;
+ const commits=(delivery?.details?.repositories||[]).filter(r=>r.commit).map(r=>mono(r.commit.slice(0,7))+' on '+esc(r.branch||r.repoId)).join('<br>');
+ html+=wide(
+  card('Acceptance criteria','<ul class="criteria">'+results.map(([c,r])=>'<li data-key="'+esc(c.id)+'"><div class="grow"><b>'+esc(c.description)+'</b>'+(r?.evidence===undefined?'':typeof r.evidence==='string'?'<small>'+esc(r.evidence)+'</small>':details('Evidence',json(r.evidence),c.id))+'</div>'+tag(r?.result||'NOT RUN')+'</li>').join('')+'</ul>',{right:muted(passed+' of '+results.length+' pass')})+changes+
+  (current?card('Result in the agent’s words','<p class="pre">'+esc(current.outcome)+'</p>'+(current.limitations?'<h3>Limitations</h3>'+record(current.limitations):'')):'')+
+  (review?card('Independent review',record(review.findings,'Findings'),{right:tag(review.result)}):'')+
+  (current?details('Recorded submission, review and delivery',json({submission:current,review,delivery})):''),
+  card('Where it stands',t.status==='CANCELLED'?tag(t.status):steps(labels,at),{cls:'vertical'})+card('Details',facts([['Main agent',esc(d.names.get(t.primaryAgent)||t.primaryAgent)],['Elapsed',duration(t.startedAt,t.completedAt)],['May write',t.scope.writes.map(x=>mono(x.path)).join('<br>')||'No files'],...(t.requiredDelivery?[['Commit',commits||(delivery?tag(delivery.result):'After the review')]]:[]),['Task ID',mono(t.id)]]))+subtasks(d));
  return html;
 }
+const subtasks=({kids})=>kids.length?card('Subtasks',kids.map(c=>'<div class="actions" data-key="'+esc(c.id)+'">'+act(c.title,open('task',{taskId:c.id}),{kind:'link'})+tag(c.status)+'</div>').join(''),{right:muted(kids.filter(k=>k.status==='COMPLETED').length+' of '+kids.length)}):'';
+const span=(list,to='endedAt')=>{const ms=list.reduce((n,a)=>n+(a.startedAt?Date.parse(a[to]||new Date().toISOString())-Date.parse(a.startedAt):0),0);return duration(new Date(0).toISOString(),new Date(ms).toISOString());};
+async function activity(ctx,t,d){
+ const [all,reviews,decisions,schedule]=await Promise.all([ctx.command('scheduler.reports'),ctx.command('review.list',{taskId:t.id}),ctx.command('decision.list',{taskId:t.id}),ctx.command('scheduler.status')]);
+ const issues=(schedule.issues??[]).filter(i=>i.taskId===t.id),reviewed=k=>k==='verification';
+ const runs=[...d.attempts].reverse().map(a=>{
+  const mine=all.filter(r=>r.attemptId===a.id),said=mine.findLast(r=>r.action==='report_progress')?.content.message,review=reviews.find(r=>r.attemptId===a.id),tone=reviewed(a.kind)?'review':'build';
+  return '<li data-key="'+esc(a.id)+'"><span class="tile small '+tone+'">'+icon(tone==='review'?'eye':'play',17)+'</span><div class="grow"><div class="title"><h3>'+esc(d.names.get(a.profileId)||a.profileId)+' <span class="muted">'+esc(words.kind(a.kind))+'</span></h3>'+tag(a.status)+'</div>'+(said?'<p>'+esc(said)+'</p>':'')+(review?'<div class="actions">'+tag(review.result)+'</div>'+record(review.findings,'Findings',a.id+' findings'):'')+(a.reason&&a.status!=='SUCCEEDED'?'<p class="muted">'+esc(a.reason)+'</p>':'')+
+   '<div class="actions muted">'+(a.startedAt?'<span>Started '+esc(when(a.startedAt))+'</span><span>Worked '+duration(a.startedAt,a.endedAt)+'</span>':'<span>Not started</span>')+act('Open log',open('agents',{attemptId:a.id}),{kind:'link'})+'</div>'+(mine.length?details('Recorded messages',mine.map(r=>'<p class="muted">'+esc(clock(r.createdAt)+' '+words.plain(r.action))+'</p>'+json(r.content)).join(''),a.id+' messages'):'')+'</div></li>';
+ });
+ return wide(card('Runs',runs.length?'<ol class="runs">'+runs.join('')+'</ol>':note('No agent has worked on this task yet.'),{right:muted(runs.length?runs.length+(runs.length===1?' run':' runs, newest first'):'')}),
+  card('Time so far',facts([['Agent work',span(d.attempts.filter(a=>!reviewed(a.kind)))],['Review',span(d.attempts.filter(a=>reviewed(a.kind)))],['Waiting for you',span(decisions.map(x=>({startedAt:x.createdAt,endedAt:x.answeredAt})))]]))+subtasks(d)+
+  (decisions.some(x=>x.status!=='PENDING')?card('Your answers',decisions.filter(x=>x.status!=='PENDING').map(x=>'<p>'+esc(x.question)+'<br><strong>'+esc(x.answer)+'</strong></p>').join('')):'')+
+  card('Problems',issues.length?issues.map(i=>details(words.plain(i.category)+', '+words.plain(i.status),'<p>'+esc(i.description||'')+'</p>'+json(i),i.id)).join('')+act('Open in Agents & Logs',open('agents'),{kind:'link'}):note('None recorded for this task.')));
+}
+async function history(ctx,t,d){
+ const f={taskId:t.id},[flow,checks,reviews,deliveries]=await Promise.all([ctx.command('event.list',{workflowId:t.workflowId}),ctx.command('check.list',f),ctx.command('review.list',f),ctx.command('delivery.list',f)]);
+ const events=flow.filter(e=>e.taskId===t.id||e.taskIds?.includes(t.id)),filters=[['Everything'],['Your actions','you'],['Agents','agent'],['Reviews','review']],chosen=filters.find(x=>x[0]===ctx.state.historyFilter)||filters[0];
+ const runOf=e=>d.attempts.find(a=>a.id===e.attemptId);
+ const rows=[...events.map(e=>{const [title,tone,name,by]=words.event(e.name),a=runOf(e);return {id:e.id,at:e.createdAt,title,tone,name,by:a?.kind==='verification'?'review':by,text:[a&&(d.names.get(a.profileId)||a.profileId)+', '+words.kind(a.kind).toLowerCase(),e.outcome&&words.plain(e.outcome),e.reason].filter(Boolean).join('. ')};}),
+  ...reviews.map(r=>({id:r.id,at:r.createdAt,title:r.result==='PASS'?'Review passed':'Review asked for changes',tone:r.result==='PASS'?'done':'block',name:r.result==='PASS'?'check':'cross',by:'review',text:typeof r.findings==='string'?r.findings:''})),
+  ...deliveries.map(x=>({id:x.id,at:x.createdAt,title:x.result==='PASS'?'Committed':'Delivery stopped',tone:x.result==='PASS'?'done':'block',name:x.result==='PASS'?'check':'cross',by:'agent',text:(x.details?.repositories||[]).map(r=>r.commit?.slice(0,7)).filter(Boolean).join(', ')}))
+ ].filter(x=>!chosen[1]||x.by===chosen[1]).sort((a,b)=>b.at.localeCompare(a.at));
+ const subs=d.submissions.map((s,i)=>{const r=reviews.filter(r=>r.submissionId===s.id).at(-1);return details('Submission '+(i+1)+(s.id===t.submissionId?', current':''),'<p class="muted">'+esc(when(s.createdAt))+'</p><p class="pre">'+esc(s.outcome)+'</p>'+(r?'<div class="actions">Review '+tag(r.result)+'</div>'+record(r.findings,'Findings',s.id+' findings'):''),s.id);}).reverse().join('');
+ return wide(card('What happened','<div class="chips" role="group" aria-label="Show">'+filters.map(([l])=>'<button type="button" class="chip" aria-pressed="'+(l===chosen[0])+'" data-message="'+esc(JSON.stringify({action:'navigate',view:'task',taskId:t.id,historyFilter:l}))+'">'+l+'</button>').join('')+'</div>'+(rows.length?'<ol class="events">'+rows.map(x=>'<li data-key="'+esc(x.id)+'"><time class="muted mono">'+esc(when(x.at))+'</time><span class="dot '+x.tone+'">'+icon(x.name,15)+'</span><div class="grow"><b>'+esc(x.title)+'</b>'+(x.text?'<small>'+esc(x.text)+'</small>':'')+'</div></li>').join('')+'</ol>':note('Nothing recorded here.')),{right:muted('Newest first')}),
+  card('Submissions',subs||note('Nothing has been submitted yet.'))+card('Raw records',details('Submissions, checks, reviews, deliveries and events',json({submissions:d.submissions,checks,reviews,deliveries,events}))));
+}
+async function render(ctx){
+ if(!ctx.state.taskId)return heading('Task','plan')+note('Choose a task from the plan or a work request.');
+ const t=await ctx.command('task.get',{id:ctx.state.taskId}),f={taskId:t.id};
+ const [profiles,w,schedule,attempts,submissions,siblings,decisions]=await Promise.all([ctx.command('project.profiles'),ctx.command('workflow.get',{id:t.workflowId}),ctx.command('scheduler.status'),ctx.command('attempt.list',f),ctx.command('submission.list',f),ctx.command('task.list',{workflowId:t.workflowId}),ctx.command('decision.list',f)]);
+ const entry=schedule.tasks.find(s=>s.id===t.id),pending=decisions.filter(d=>d.status==='PENDING'),titles=new Map(siblings.map(x=>[x.id,x.title]));
+ const live=attempts.some(a=>['RUNNING','QUEUED'].includes(a.status)),ended=settled.includes(t.status),flowEnded=settled.includes(w.status);
+ const d={profiles,siblings,attempts,submissions,names:new Map(profiles.map(p=>[p.id,p.name])),kids:siblings.filter(c=>c.parentId===t.id),editable:!ended&&!flowEnded&&!live};
+ const tabsOf=ctx.state.taskTabs??={},tab=names.includes(tabsOf[t.id])?tabsOf[t.id]:names[0];
+ const ask=(label,command,kind)=>act(label,{action:'taskReason',command,taskId:t.id},{kind});
+ const actions=(t.status==='COMPLETED'&&['ACTIVE','PAUSED'].includes(w.status)?ask('Reopen task','task.reopen'):'')+(t.status==='IN_REVIEW'?ask('Request a correction','task.reopen'):'')+(t.approved&&!ended&&!flowEnded?ask('Cancel task','task.cancel','danger'):'');
+ const sub=act(w.title,open(w.type==='PLAN'?'plan':'requests',{planId:w.id,requestId:w.id}),{kind:'link'})+taskTag(t,entry,pending.length>0)+(!ended&&!pending.length&&entry?.reasons?.length?' '+reasons(entry.reasons,titles):'');
+ let html=tabs('Task',names.map(n=>[n,{action:'taskTab',taskId:t.id,tab:n}]),tab);
+ for(const q of pending)html+=banner('wait','hand',q.question,'<p>Work continues when you answer.</p>',act('Answer now',open('decisions'),{kind:'answer'}),q.id);
+ html+=tab==='Evidence'?await evidence(ctx,t,d):tab==='Definition'?definition(t,d):tab==='Activity'?await activity(ctx,t,d):await history(ctx,t,d);
+ return page(heading(t.title,'plan',sub),actions,html);
+}
 async function handle(ctx,msg){
+ if(msg.action==='taskTab'){(ctx.state.taskTabs??={})[msg.taskId]=msg.tab;return true;}
+ if(msg.action==='diff'){const o=ctx.state.openDiff,same=o?.taskId===msg.taskId&&o.repoId===msg.repoId&&o.path===msg.path;ctx.state.openDiff=same?undefined:{taskId:msg.taskId,repoId:msg.repoId,path:msg.path};return true;}
  if(msg.action==='saveTask'){
   const task=await ctx.command('task.get',{id:msg.taskId});
   if(task.updatedAt!==msg.updatedAt)throw Error('Task changed since the editor was loaded. Copy your changes if needed, then refresh and reapply.');
-  const patch=makePatch(msg.values);
+  const patch=makePatch(msg.values),before=makePatch(task);
   const material=['description','scope','deliverables','acceptanceCriteria','dependencies','executionMode','outOfScope','humanAcceptance','reviewRequirements','hostWorkAuthorized'];
-  const changed=material.some(field=>JSON.stringify(makePatch(task)[field])!==JSON.stringify(patch[field]));
-  let ownerAuthorized=false,reason;
-  if(task.approved&&changed){
-   const answer=await ctx.vscode.window.showWarningMessage('Apply this affected-work amendment to the approved task?',{modal:true},'Authorize amendment');
-   if(answer!=='Authorize amendment')return false;
-   reason=await ctx.vscode.window.showInputBox({prompt:'Reason for authorized amendment',validateInput:x=>x.trim()?null:'A reason is required'});
-   if(!reason)return false;
-   ownerAuthorized=true;
-  }
-  await ctx.command('task.edit',{id:msg.taskId,patch,ownerAuthorized,reason});return true;
+  const amends=task.approved&&material.some(field=>JSON.stringify(before[field])!==JSON.stringify(patch[field])),reason=msg.values.amendmentReason?.trim();
+  if(amends&&!reason)throw Error('Say why this approved task has to change, then authorize it again.');
+  await ctx.command('task.edit',{id:msg.taskId,patch,ownerAuthorized:amends,...(reason?{reason}:{})});return true;
  }
  if(msg.action==='taskReason'){
   const reason=await ctx.vscode.window.showInputBox({prompt:msg.command==='task.cancel'?'Cancel unfinished task? Enter the reason.':'Reason for targeted correction/reopening',validateInput:x=>x.trim()?null:'A reason is required'});
