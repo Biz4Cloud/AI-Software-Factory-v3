@@ -24,7 +24,7 @@ Use the same configured project environment for all ordinary agents. No task/age
 |---|---|
 | Planning | Claude Code on host, read-only project work, explicit planning request |
 | Coordinator | Claude Code on host, semantic task decisions only, no source implementation |
-| Implementation / assistance | Claude Code in Linux Docker workers; shared writable project source for implementing roles |
+| Implementation / assistance | Claude Code in Linux containers on Docker; shared writable project source for implementing roles |
 | Investigation / verification | Appropriate host or container context; no implementation changes, separate temporary outputs |
 | Authorized host work | Ordinary local user, only when host-native build/device/GPU/delivery work requires it and is approved |
 

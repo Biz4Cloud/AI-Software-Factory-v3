@@ -14,7 +14,7 @@ The project begins with a clean implementation and has no legacy migration or ba
 - [Execution Model](docs/ExecutionModel.md) — approved runtime, session, collaborative execution, workspace and recovery rules.
 - [Operator Experience](docs/OperatorExperience.md) — approved VS Code screens, wireframes, CLI and reports.
 - [Task Plan](docs/TaskPlan.md) — approved autonomous v0.3.0 development deliverables and acceptance checks.
-- [Windows Support Plan](docs/WindowsSupportPlan.md) — proposed tasks for Windows 11 / Docker Desktop host and worker execution.
+- [Platform Support Plan](docs/PlatformSupportPlan.md) — proposed tasks for Linux, Windows 11 and macOS host and Docker worker execution.
 
 The task model, execution model, operator experience and implementation plan follow the approved architecture. The existing Factory repository is a technical reference, not an inherited implementation.
 
