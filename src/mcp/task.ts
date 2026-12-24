@@ -18,7 +18,7 @@ function tool(name:string,description:string,properties:Record<string,object>={}
  return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}};
 }
 const tools:Tool[]=[
- tool('external_begin','Register external operation before submission; only submit when created is true',{provider:string,target:string,environment:string,submissionKey:string,productionAuthorizationId:string},['provider','target','submissionKey']),
+ tool('external_begin','Register external operation before submission; only submit when created is true. For a production release use environment production and the exact provider, target and productionAuthorizationId from productionReleases in read_work; without one, ask the owner with request_decision',{provider:string,target:string,environment:string,submissionKey:string,productionAuthorizationId:string},['provider','target','submissionKey']),
  tool('external_attach_reference','Record actual provider operation reference immediately after submission',{id:string,operationRef:string},['id','operationRef']),
  tool('external_list','Read external operation status for assigned task'),
  tool('read_work','Read your assigned context, task, decisions and relevant evidence'),
@@ -84,6 +84,7 @@ export class TaskMcp{
       profiles:project.profiles.filter(x=>x.enabled).map(({id,name,role,description})=>({id,name,role,description})),
       decisions:d.execute('decision.list',{workflowId:a.workflowId}),
       conversation:d.execute('conversation.list',{workflowId:a.workflowId}),
+      productionReleases:task&&writing(a)?this.external?.releases(task.id)??[]:[],
       submissions:task?d.execute('submission.list',{taskId:task.id}):[],
       issues:this.scheduler.issues().filter(i=>i.attemptId===a.id),
       reports:task?this.scheduler.reports().filter(r=>r.taskId===task.id):this.scheduler.reports().filter(r=>r.workflowId===a.workflowId)};

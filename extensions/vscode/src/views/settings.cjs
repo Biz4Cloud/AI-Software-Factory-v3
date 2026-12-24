@@ -48,7 +48,20 @@ async function projectTab(ctx,config,issues){
   }).join('')+card('Project',editForm({action:'saveProjectName'},field('Project name','name',config.name)));
 }
 
-function servicesTab(ctx,config){
+/** Status commands of outside systems, such as a build server. The engine only reads a status with them. */
+async function externalJobs(ctx,config){
+ const saved=await ctx.command('external.observers'),folder=config.repositories.find(r=>r.kind==='project')?.path||'';
+ const blank={provider:'',executable:'',args:['{operationRef}'],cwd:folder,timeoutMs:10000,intervalMs:30000,maxChecks:120};
+ const observerForm=(o,label,other='')=>form({action:'saveObserver',provider:o.provider||undefined},grid(...(o.provider?[]:[help(field('Name of the system','provider'),'Agents use this name when they report a job, for example ci.')]),help(field('Program','executable',o.executable),'It runs on this computer, for example node or gh.'),help(field('Folder it runs in','cwd',o.cwd),'Inside a project repository.'))+
+  help(field('Arguments, one per line','args',o.args.join('\n'),{multiline:true}),'{operationRef} stands for the job’s reference and is required, {target} for its target.')+
+  grid(field('Check every (seconds)','interval',o.intervalMs/1000),field('Wait for an answer (seconds)','timeout',o.timeoutMs/1000),field('Stop after this many checks','maxChecks',o.maxChecks))+note('The program must only read a status and print JSON such as {"operationRef":"the same reference","status":"RUNNING"}. Status is SUBMITTED, RUNNING, SUCCEEDED or FAILED.'),label,other);
+ return card('External jobs',note('Builds or releases that run outside this computer. Agents start them; Factory only checks how they end.'+(saved.length?'':' No system is set up yet.'))+
+  saved.map(o=>{const t=ctx.state.observerTests?.[o.provider];return '<div data-key="observer '+esc(o.provider)+'"><div class="choice"><span><strong>'+esc(o.provider)+'</strong> '+muted('every '+o.intervalMs/1000+' s')+'</span>'+(t?pill(...(t.ok?['done','check','Answered '+String(t.status).toLowerCase()]:['block','cross',t.reason||'No answer'])):muted('Not tried in this window'))+'</div>'+
+   details('Try '+o.provider,form({action:'testObserver',provider:o.provider},grid(field('Reference of a job you know','operationRef'),field('Its target, if the command needs it','target')),'Try it'))+details('Change '+o.provider,observerForm(o,'Save')+note('Jobs that already run keep the command they started with.')+act('Remove',{action:'removeObserver',provider:o.provider},{kind:'danger'}))+'</div>';}).join('')+
+  details('Add a system',observerForm(blank,'Add')),{key:'external jobs'});
+}
+
+async function servicesTab(ctx,config){
  const known=ctx.state.serviceDiagnostics,env=ctx.state.diagnosticEnvironment||config.execution.environment||'development';
  const mechanisms=[['environment','Environment variable'],['secret-tool','Linux secret store (secret-tool)'],['keychain','macOS keychain']];
  const serviceForm=(s,label,other='')=>form({action:'saveService',id:s.id},(s.id?'<input type="hidden" name="id" value="'+esc(s.id)+'">':'')+grid(...(s.id?[]:[field('Short ID','id')]),field('Name','name',s.name),field('Address','endpoint',s.endpoint),select('Environment','environment',choices(['development','test','production']),s.environment)),label,other);
@@ -61,7 +74,7 @@ function servicesTab(ctx,config){
    (c?'<p>'+pill(...({PASS:['done','check','Reachable'],BLOCKED:['block','cross','Not reachable']}[c.status]||['queue','dash',c.status]))+' '+esc(c.reason||'')+' '+muted('Checked from this computer')+'</p>':'')+
    s.credentials.map(x=>'<div class="choice" data-key="'+esc(x.configKey)+'"><strong class="mono">'+esc(x.configKey)+'</strong>'+state(s,x)+'</div>'+details('Change '+x.configKey,passwordForm(s,x,'Save')+act('Remove this reference',{action:'removeCredential',serviceId:s.id,key:x.configKey},{kind:'danger'}))).join('')+
    details('Add a password or key',passwordForm(s,{mechanism:'environment',reference:'',configKey:''},'Add'))+details('Edit service',serviceForm(s,'Save service'),'edit')+
-   '<div class="actions">'+act('Check connection',{action:'checkConnectivity',id:s.id})+act('Remove',{action:'removeService',id:s.id},{kind:'danger'})+'</div>',{key:'service '+s.id,right:muted(s.id)});}).join('');
+   '<div class="actions">'+act('Check connection',{action:'checkConnectivity',id:s.id})+act('Remove',{action:'removeService',id:s.id},{kind:'danger'})+'</div>',{key:'service '+s.id,right:muted(s.id)});}).join('')+await externalJobs(ctx,config);
 }
 
 function executionTab(ctx,config){
@@ -134,7 +147,7 @@ async function render(ctx){
  ctx.state.settingsTab=active;
  let html=tabs('Settings',names.map(t=>[t,open('settings',{settingsTab:t})]),active);
  if(issues.length)html+=banner('block','decisions',issues.length+(issues.length===1?' thing':' things')+' to fix before new work can start',issues.map(i=>'<p>'+esc((i.subject?i.subject+': ':'')+i.message)+'.</p>').join(''),[...new Set(issues.map(tabOf))].filter(t=>t!==active).map(t=>act('Open '+t,open('settings',{settingsTab:t}))).join(''),'issues');
- html+=ctx.state.pendingMaterial?await material(ctx,config):active==='Project'?await projectTab(ctx,config,issues):active==='Services'?servicesTab(ctx,config):active==='Agent profiles'?await profilesTab(ctx,config):executionTab(ctx,config);
+ html+=ctx.state.pendingMaterial?await material(ctx,config):active==='Project'?await projectTab(ctx,config,issues):active==='Services'?await servicesTab(ctx,config):active==='Agent profiles'?await profilesTab(ctx,config):executionTab(ctx,config);
  return page(heading('Settings','settings',esc(config.name)),'',html);
 }
 
@@ -225,6 +238,21 @@ async function handle(ctx,msg){
   if(prior){if(!git.approved)throw Error('The approved commit of '+prior.id+' is not in that folder. Remove the repository and add the folder as a new one instead.');await save({path});return true;}
   const base=basename(path).replace(/[^A-Za-z0-9_.-]+/g,'-').replace(/^[^A-Za-z0-9]+/,'')||'repository';let id=base;for(let n=2;config.repositories.some(r=>r.id===id);n++)id=base+'-'+n;
   ctx.state.newRepository={id,path,kind:'project',baseline:git.head||'',git:{branch:git.branch||'',remote:'',autoPush:false},git1:git};return true;
+ }
+ if(msg.action==='saveObserver'){
+  const provider=msg.provider||required(v.provider,'Name of the system');
+  if(!msg.provider&&(await ctx.command('external.observers')).some(o=>o.provider===provider))throw Error(provider+' is already set up. Change it below instead.');
+  const ms=(value,label)=>Math.round(numeric(value,label,1)*1000);
+  await ctx.command('external.configureObserver',{provider,executable:required(v.executable,'Program'),args:String(v.args||'').split(/\r?\n/).filter(x=>x.trim()),cwd:required(v.cwd,'Folder'),intervalMs:ms(v.interval,'Check interval'),timeoutMs:ms(v.timeout,'Waiting time'),maxChecks:numeric(v.maxChecks,'Number of checks',1)});
+  delete ctx.state.observerTests?.[provider];return true;
+ }
+ if(msg.action==='testObserver'){
+  const target=String(v.target||'').trim();
+  (ctx.state.observerTests??={})[msg.provider]=await ctx.command('external.testObserver',{provider:msg.provider,operationRef:required(v.operationRef,'The reference of a job'),...(target?{target}:{})});return true;
+ }
+ if(msg.action==='removeObserver'){
+  if(!await confirm(ctx,'Remove '+msg.provider+'? Agents can no longer start jobs there. Jobs that already run are still checked.'))return false;
+  await ctx.command('external.removeObserver',{provider:msg.provider});delete ctx.state.observerTests?.[msg.provider];return true;
  }
  if(msg.action==='createProfile'){
   const profile=await ctx.command('project.createProfile',{templateId:v.templateId,overrides:v.name?.trim()?{name:v.name.trim()}:{}});

@@ -76,9 +76,40 @@ export class ExternalJobStore {
     return structuredClone(value);
   }
   listObservers():ExternalObserver[]{return this.db.prepare('SELECT body FROM external_observers ORDER BY provider').all().map(r=>JSON.parse(String(r.body)));}
+  /** Running jobs keep the command that they started with. */
+  removeObserver(provider:string):{provider:string;removed:true}{
+    if(!this.db.prepare('DELETE FROM external_observers WHERE provider=?').run(provider).changes)throw Error('Unknown provider: '+provider);
+    return {provider,removed:true};
+  }
+  /** Runs the saved status command once for a job that the owner knows. Nothing is recorded; the output itself is never returned. */
+  async testObserver(provider:string,operationRef:string,target:string,values:Record<string,string>):Promise<{provider:string;ok:boolean;status?:string;reason?:string}>{
+    const o=this.listObservers().find(x=>x.provider===provider);if(!o)throw Error('Unknown provider: '+provider);
+    const timeout=Math.min(o.timeoutMs,8000);
+    try{return {provider,ok:true,status:await this.readStatus({...o,timeoutMs:timeout},operationReference(operationRef),target,values)};}
+    catch(e){
+      const x=e as NodeJS.ErrnoException&{killed?:boolean};
+      return {provider,ok:false,reason:x.code==='ENOENT'?'The command was not found':x.killed?'The command did not answer within '+Math.round(timeout/100)/10+' seconds':typeof x.code==='number'?'The command ended with exit code '+x.code:x.code?'The command could not run ('+x.code+')':x.message};
+    }
+  }
+  private async readStatus(o:ExternalObserver,ref:string,target:string,values:Record<string,string>){
+    const args=o.args.map(a=>a.replaceAll('{operationRef}',()=>ref).replaceAll('{target}',()=>target));
+    const result=await exec(o.executable,args,{cwd:o.cwd,env:{...statusEnvironment(),...values},encoding:'utf8',timeout:o.timeoutMs,maxBuffer:128*1024,windowsHide:true,killSignal:'SIGKILL'});
+    return providerResult(result.stdout,ref);
+  }
+  /** Permissions with the job that used them; each one allows a single release. */
+  listAuthorizations(taskId?:string):(ProductionAuthorization&{jobId?:string})[]{
+    const jobs=this.list();
+    return this.db.prepare('SELECT body FROM external_production_authorizations ORDER BY rowid').all().map(r=>JSON.parse(String(r.body)) as ProductionAuthorization).filter(a=>!taskId||a.taskId===taskId).map(a=>({...a,jobId:jobs.find(j=>j.productionAuthorizationId===a.id)?.id}));
+  }
+  revokeProduction(id:string):{id:string;revoked:true}{
+    const a=this.listAuthorizations().find(x=>x.id===id);if(!a)throw Error('Unknown production permission');
+    if(a.jobId)throw Error('This permission has already been used by a release');
+    this.db.prepare('DELETE FROM external_production_authorizations WHERE id=?').run(id);return {id,revoked:true};
+  }
   authorizeProduction(input:unknown):ProductionAuthorization{
     const o=object(input,'Production authorization');only(o,['workflowId','taskId','provider','target','reason']);
     const a:ProductionAuthorization={id:randomUUID(),workflowId:text(o.workflowId,'Workflow ID'),taskId:text(o.taskId,'Task ID'),provider:text(o.provider,'Provider'),target:text(o.target,'Target'),reason:text(o.reason,'Release authorization reason'),createdAt:now()};
+    if(this.listAuthorizations(a.taskId).some(x=>!x.jobId&&x.provider===a.provider&&x.target===a.target))throw Error('This release is already allowed and has not been used yet');
     this.db.prepare('INSERT INTO external_production_authorizations VALUES (?,?)').run(a.id,JSON.stringify(a));return a;
   }
   private getAuthorization(id:string):ProductionAuthorization|undefined{const r=this.db.prepare('SELECT body FROM external_production_authorizations WHERE id=?').get(id);return r?JSON.parse(String(r.body)):undefined;}
@@ -159,10 +190,7 @@ export class ExternalJobStore {
     if(job.observations>=o.maxChecks)return this.update({...job,status:'UNKNOWN',reason:'Status observation limit reached; inspect provider and explicitly resume observation',nextCheckAt:undefined},'observation.uncertain');
     job=this.update({...job,observations:job.observations+1,lastObservedAt:now(),nextCheckAt:new Date(Date.now()+o.intervalMs).toISOString()},'observation.started');
     try{
-      const env={...statusEnvironment(),...(this.options.consumerEnvironment?await this.options.consumerEnvironment(job):{})};
-      const args=o.args.map(a=>a.replaceAll('{operationRef}',()=>ref).replaceAll('{target}',()=>job.target));
-      const result=await exec(o.executable,args,{cwd:o.cwd,env,encoding:'utf8',timeout:o.timeoutMs,maxBuffer:128*1024,windowsHide:true,killSignal:'SIGKILL'});
-      const status=providerResult(result.stdout,ref);
+      const status=await this.readStatus(o,ref,job.target,this.options.consumerEnvironment?await this.options.consumerEnvironment(job):{});
       const exhausted=job.observations>=o.maxChecks&&!jobTerminal(status);
       if(exhausted)return this.update({...job,status:'UNKNOWN',reason:'Status observation limit reached while provider operation remains pending',nextCheckAt:undefined},'observation.uncertain');
       return this.update({...job,status,reason:undefined,nextCheckAt:jobTerminal(status)?undefined:new Date(Date.now()+o.intervalMs).toISOString(),endedAt:jobTerminal(status)?now():undefined},'observation.status');

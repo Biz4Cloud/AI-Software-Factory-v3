@@ -1,4 +1,4 @@
-const {esc,icon,command,field,select,form,table,tag,duration,endOf,details,json,heading,steps,tabs}=require('../core.cjs');
+const {esc,icon,command,field,select,form,tag,duration,endOf,details,json,heading,steps,tabs}=require('../core.cjs');
 const {act,card,banner,page,wide,muted,note,facts,mono,open,reasons,taskTag,check,chips,editForm,record,when,clock,pill,reasonFor}=require('../ui/parts.cjs');
 const words=require('../ui/words.cjs');
 const lines=v=>(v??[]).join('\n');
@@ -71,6 +71,15 @@ async function evidence(ctx,t,d){
 }
 const subtasks=({kids})=>kids.length?card('Subtasks',kids.map(c=>'<div class="actions" data-key="'+esc(c.id)+'">'+act(c.title,open('task',{taskId:c.id}),{kind:'link'})+tag(c.status)+'</div>').join(''),{right:muted(kids.filter(k=>k.status==='COMPLETED').length+' of '+kids.length)}):'';
 const span=(list,to='endedAt')=>{const ms=list.reduce((n,a)=>n+(a.startedAt?Date.parse(a[to]||new Date().toISOString())-Date.parse(a.startedAt):0),0);return duration(new Date(0).toISOString(),new Date(ms).toISOString());};
+/** One release to one production target, allowed by the owner for this task only. */
+async function production(ctx,t,d){
+ const [allowed,systems]=await Promise.all([ctx.command('external.authorizations',{taskId:t.id}),ctx.command('external.observers')]);
+ const can=t.approved&&!settled.includes(t.status)&&d.openFlow&&t.executionMode!=='DECOMPOSED';
+ if(!allowed.length&&!can)return '';
+ return card('Production release',(allowed.length?'':note('Agents may not release this task to production.'))+
+  allowed.map(a=>{const job=d.jobs.find(j=>j.id===a.jobId);return '<div class="choice" data-key="'+esc(a.id)+'"><span><strong>'+esc(a.provider+' to '+a.target)+'</strong><small>'+esc(a.reason)+'</small></span>'+(a.jobId?muted('Used')+(job?tag(job.status):''):muted('Not used yet')+act('Take back',{action:'revokeRelease',id:a.id}))+'</div>';}).join('')+
+  (!can?'':systems.length?details('Allow a production release',form({action:'allowRelease',taskId:t.id,workflowId:t.workflowId},select('System','provider',systems.map(s=>({value:s.provider,label:s.provider})),systems[0].provider)+field('Exact target, for example the short ID of a production service','target')+field('Why now?','reason'),'Allow one release')):note('To allow a release, first set up the system under External jobs in Settings.')+act('Open Services',open('settings',{settingsTab:'Services'}),{kind:'link'})),{key:'production'});
+}
 async function activity(ctx,t,d){
  const [all,reviews,decisions,schedule]=await Promise.all([ctx.command('scheduler.reports',{taskId:t.id}),ctx.command('review.list',{taskId:t.id}),ctx.command('decision.list',{taskId:t.id}),ctx.command('scheduler.status')]);
  const issues=(schedule.issues??[]).filter(i=>i.taskId===t.id),reviewed=k=>k==='verification';
@@ -81,7 +90,8 @@ async function activity(ctx,t,d){
  });
  return wide(card('Runs',runs.length?'<ol class="runs">'+runs.join('')+'</ol>':note('No agent has worked on this task yet.'),{right:muted(runs.length?runs.length+(runs.length===1?' run':' runs, newest first'):'')}),
   card('Time so far',facts([['Agent work',span(d.attempts.filter(a=>!reviewed(a.kind)))],['Review',span(d.attempts.filter(a=>reviewed(a.kind)))],['Waiting for you',span(decisions.map(x=>({startedAt:x.createdAt,endedAt:x.answeredAt||endOf(t)})))]]))+subtasks(d)+
-  (d.jobs.length?card('External jobs',table(['Job','Status','Last checked'],d.jobs.map(j=>[esc(j.provider+' '+j.target)+'<small>'+esc([j.operationRef,j.reason].filter(Boolean).join('. '))+'</small>',tag(j.status),esc(when(j.lastObservedAt)||'Not yet')]))):'')+
+  await production(ctx,t,d)+
+  (d.jobs.length?card('External jobs',d.jobs.map(j=>'<div class="choice" data-key="'+esc(j.id)+'"><span><strong>'+esc(j.provider+' to '+j.target)+'</strong><small>'+esc([j.operationRef,j.reason,j.lastObservedAt?'Checked '+when(j.lastObservedAt):'Not checked yet'].filter(Boolean).join('. '))+'</small></span>'+tag(j.status)+'</div>').join('')):'')+
   (decisions.some(x=>x.status!=='PENDING')?card('Your answers',decisions.filter(x=>x.status!=='PENDING').map(x=>'<p>'+esc(x.question)+'<br><strong>'+esc(x.answer)+'</strong></p>').join('')):'')+
   card('Problems',issues.length?issues.map(i=>details(words.plain(i.category)+', '+words.plain(i.status),'<p>'+esc(i.description||'')+'</p>'+json(i),i.id)).join('')+act('Open in Agents & Logs',open('agents'),{kind:'link'}):note('None recorded for this task.')));
 }
@@ -103,7 +113,7 @@ async function render(ctx){
  const [profiles,w,schedule,attempts,submissions,siblings,decisions]=await Promise.all([ctx.command('project.profiles'),ctx.command('workflow.get',{id:t.workflowId}),ctx.command('scheduler.status'),ctx.command('attempt.list',f),ctx.command('submission.list',f),ctx.command('task.list',{workflowId:t.workflowId}),ctx.command('decision.list',f)]);
  const entry=schedule.tasks.find(s=>s.id===t.id),pending=decisions.filter(d=>d.status==='PENDING'),titles=new Map(siblings.map(x=>[x.id,x.title]));
  const live=attempts.some(a=>['RUNNING','QUEUED'].includes(a.status)),ended=settled.includes(t.status),flowEnded=settled.includes(w.status);
- const d={profiles,siblings,attempts,submissions,names:new Map(profiles.map(p=>[p.id,p.name])),kids:siblings.filter(c=>c.parentId===t.id),editable:!ended&&!flowEnded&&!live};
+ const d={profiles,siblings,attempts,submissions,names:new Map(profiles.map(p=>[p.id,p.name])),kids:siblings.filter(c=>c.parentId===t.id),openFlow:!flowEnded,editable:!ended&&!flowEnded&&!live};
  const tabsOf=ctx.state.taskTabs??={},tab=names.includes(tabsOf[t.id])?tabsOf[t.id]:names[0];
  const ask=(label,command,kind)=>act(label,{action:'taskReason',command,taskId:t.id},{kind}),has=code=>entry?.reasons?.find(r=>r.code===code);
  const actions=(t.status==='COMPLETED'&&['ACTIVE','PAUSED'].includes(w.status)?ask('Reopen task','task.reopen'):'')+(t.status==='IN_REVIEW'?ask('Request a correction','task.reopen'):'')+(!ended&&!flowEnded?ask('Cancel task','task.cancel','danger'):t.status==='CANCELLED'&&t.approved&&!flowEnded?ask('Remove from the scope','task.cancel'):'');
@@ -144,6 +154,13 @@ async function handle(ctx,msg){
   const reason=await reasonFor(ctx,'Why are these changes right?');if(!reason)return false;
   await ctx.command('delivery.keepUnexpected',{taskId:msg.taskId,reason});return true;
  }
+ if(msg.action==='allowRelease'){
+  const value=k=>String(msg.values[k]||'').trim(),provider=value('provider'),target=value('target'),reason=value('reason');
+  if(!target||!reason)throw Error('Enter the exact target and the reason.');
+  if(await ctx.vscode.window.showWarningMessage('Allow one production release to '+target+' with '+provider+'?',{modal:true,detail:'An agent of this task can then start it without asking you again. The permission ends with that one release. Until then you can take it back.'},'Allow one release')!=='Allow one release')return false;
+  await ctx.command('external.authorizeProduction',{workflowId:msg.workflowId,taskId:msg.taskId,provider,target,reason});return true;
+ }
+ if(msg.action==='revokeRelease'){await ctx.command('external.revokeProduction',{id:msg.id});return true;}
  if(msg.action==='attachReference'){
   const operationRef=String(msg.values.operationRef||'').trim();if(!operationRef)throw Error('Enter the reference that the provider shows for this job.');
   await ctx.command('external.attachReference',{id:msg.id,operationRef});return true;

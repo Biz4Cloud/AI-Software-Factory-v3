@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {Domain} from '../dist/domain/index.js';
 import {ProjectConfigStore} from '../dist/project/config.js';
 import {Scheduler} from '../dist/engine/scheduler.js';
+import {TaskMcp} from '../dist/mcp/task.js';
 import {ExternalIntegration} from '../dist/engine/external.js';
 
 test('external action derives attempt authority, yields only checkpointed jobs and resumes with provider state',async()=>{
@@ -47,6 +48,8 @@ test('external action derives attempt authority, yields only checkpointed jobs a
   scheduler.settle(a.id,'CANCELLED','External operation wait');
   external.settleAttempt(a.id);
   assert(scheduler.taskWaiting(domain.get('task',a.taskId)).reasons.some(r=>r.code==='EXTERNAL_WAIT'));
+  scheduler.queue({workflowId:'plan',taskId:a.taskId,profileId:'development',kind:'implementation'});assert.equal(scheduler.taskWaiting(domain.get('task',a.taskId)).reasons.filter(r=>r.code==='EXTERNAL_WAIT').length,1);
+  scheduler.dispatch('scheduler.cancelQueued',{id:domain.list('attempt',{taskId:a.taskId}).at(-1).id,reason:'External operation wait'});
   assert.throws(()=>external.agentAction(a,'external_begin',input),/Active task attempt/);
   const restored=new ExternalIntegration(domain,project,scheduler);
   restored.reconcile();
@@ -60,4 +63,30 @@ test('external action derives attempt authority, yields only checkpointed jobs a
   if(old===undefined)delete process.env[key];else process.env[key]=old;
   db.close();
  }
+});
+
+test('the owner tries and removes a status command, and allows one production release that the agent finds by itself',async()=>{
+ const db=new DatabaseSync(':memory:');try{
+  const domain=new Domain(db),project=new ProjectConfigStore(db),scheduler=new Scheduler(domain,project),external=new ExternalIntegration(domain,project,scheduler),call=(c,i={})=>external.dispatch('external.'+c,i);
+  project.configure({repositories:[{id:'repo',path:process.cwd(),kind:'project',baseline:'b',git:{autoPush:false}}]});
+  for(const id of ['a','b'])if(id==='a')domain.execute('workflow.create',{id:'plan',type:'PLAN',title:'Plan'});
+  for(const id of ['a','b'])domain.execute('task.create',{id,workflowId:'plan',title:id,description:id,scope:{writes:[]},deliverables:[id],acceptanceCriteria:[{id:'ac',description:'x'}],executionMode:'DIRECT',primaryAgent:'development'});
+  domain.execute('workflow.approve',{id:'plan'});domain.execute('workflow.start',{id:'plan'});const [a,b]=scheduler.schedule();
+  const command=(provider,code,o={})=>call('configureObserver',{provider,executable:process.execPath,args:['-e',code,'{operationRef}','{target}'],cwd:process.cwd(),...o}),reply='console.log(JSON.stringify({operationRef:process.argv[1],status:process.argv[2]||"RUNNING"}))';
+  await command('ci',reply);await command('odd','console.log("fine secret-output")');await command('bad','process.exit(3)');await command('slow','setInterval(()=>{},1000)',{timeoutMs:600});await call('configureObserver',{provider:'none',executable:'no-such-program-x',args:['{operationRef}'],cwd:process.cwd()});
+  const tried=async(provider,o={})=>call('testObserver',{provider,operationRef:'run-1',...o});
+  const [ci,to,odd,bad,slow,none]=await Promise.all([tried('ci'),tried('ci',{target:'SUCCEEDED'}),tried('odd'),tried('bad'),tried('slow'),tried('none')]);
+  assert.deepEqual(ci,{provider:'ci',ok:true,status:'RUNNING'});assert.equal(to.status,'SUCCEEDED');
+  assert.match(odd.reason,/expected JSON/);assert.doesNotMatch(odd.reason,/secret/);assert.match(bad.reason,/exit code 3/);assert.match(slow.reason,/did not answer within 0\.6/);assert.match(none.reason,/not found/);
+  assert.equal(external.jobs.list().length,0);await assert.rejects(tried('zz'),/Unknown provider/);
+  await call('removeObserver',{provider:'odd'});await assert.rejects(call('removeObserver',{provider:'odd'}),/Unknown provider/);
+
+  const allow=()=>call('authorizeProduction',{workflowId:'plan',taskId:'a',provider:'ci',target:'shop',reason:'Release 1'}),read=x=>new TaskMcp(scheduler,external).call(x,'read_work',{}).productionReleases;
+  const first=await allow();await assert.rejects(allow(),/already allowed/);await call('revokeProduction',{id:first.id});
+  const begin=id=>external.agentAction(a,'external_begin',{provider:'ci',target:'shop',environment:'production',submissionKey:'k',productionAuthorizationId:id});
+  assert.throws(()=>begin(first.id),/explicit authorization/);assert.deepEqual(read(a),[]);
+  await allow();const [seen]=read(a);assert.equal(seen.target,'shop');assert.deepEqual(read(b),[]);
+  const {job}=begin(seen.productionAuthorizationId);assert.equal(job.environment,'production');assert.deepEqual(read(a),[]);
+  assert.equal((await call('authorizations',{taskId:'a'}))[0].jobId,job.id);await assert.rejects(call('revokeProduction',{id:seen.productionAuthorizationId}),/already been used/);
+ }finally{db.close();}
 });

@@ -70,6 +70,15 @@ export class ExternalIntegration {
    }
    case 'external.observers':only(p);return this.jobs.listObservers();
    case 'external.configureObserver':this.assertObserverCwd(str(p.cwd,'Observer working directory'));return this.jobs.configureObserver(p);
+   case 'external.removeObserver':only(p,'provider');return this.jobs.removeObserver(str(p.provider,'Provider'));
+   case 'external.testObserver':{
+    only(p,'provider','operationRef','target');
+    const provider=str(p.provider,'Provider'),saved=this.jobs.listObservers().find(x=>x.provider===provider);if(saved)this.assertObserverCwd(saved.cwd);
+    // A trial is an ordinary run: it never receives production values.
+    return this.jobs.testObserver(provider,str(p.operationRef,'Reference of a known job'),p.target===undefined?'':str(p.target,'Target'),(await this.credentials()).values);
+   }
+   case 'external.authorizations':only(p,'taskId');return this.jobs.listAuthorizations(p.taskId===undefined?undefined:str(p.taskId,'Task ID'));
+   case 'external.revokeProduction':only(p,'id');return this.jobs.revokeProduction(str(p.id,'Permission ID'));
    case 'external.authorizeProduction':{
     this.approvedTask(str(p.workflowId,'Workflow ID'),str(p.taskId,'Task ID'));
     if(!this.jobs.listObservers().some(x=>x.provider===p.provider))throw Error('Configure the provider status-only observer before authorizing release');
@@ -112,6 +121,8 @@ export class ExternalIntegration {
   }
   throw Error('Unknown external agent action');
  }
+ /** What the owner allowed for this task and no release has used yet; the agent needs the ID to begin the release. */
+ releases(taskId:string){return this.jobs.listAuthorizations(taskId).filter(a=>!a.jobId).map(({id,provider,target,reason})=>({productionAuthorizationId:id,provider,target,reason}));}
  /** Nonterminal provider waits remain blocked independently of worker capacity. */
  waiting(taskId:string):WaitReason[]{
   const jobs=this.jobs.list({taskId});

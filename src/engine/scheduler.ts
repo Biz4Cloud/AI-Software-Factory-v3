@@ -335,7 +335,8 @@ export class Scheduler {
   const blockers=this.taskBlockers?.(t)??[],stopped=blockers.some(r=>r.code.startsWith('DELIVERY_')||r.code==='UNEXPECTED_CHANGES');
   // A stopped capture or delivery explains itself; "waits for the review" would be wrong beside it.
   const own=eligibility.reasons.flatMap(r=>r.code!=='AWAITING_VERIFICATION'?[r]:stopped||!t.submissionId?[]:[{code:this.reviewStage(t)}]);
-  const reasons:Waiting[]=[...own,...queued.flatMap(a=>this.waiting(a)),...blockers];
+  // The task and its queued run can wait for the same thing; it is named once.
+  const reasons:Waiting[]=[...own,...queued.flatMap(a=>this.waiting(a)),...blockers].filter((r,i,all)=>all.findIndex(x=>x.code===r.code&&x.detail===r.detail)===i);
   if(t.executionMode==='DECOMPOSED'&&t.status==='IN_PROGRESS'){
    const kids=this.domain.list<Task>('task',{workflowId:t.workflowId}).filter(c=>c.parentId===t.id&&c.approved);
    if(kids.length&&kids.every(c=>c.status==='COMPLETED')&&this.unchangedResult(t,kids))reasons.push({code:'SUBTASK_CORRECTION_REQUIRED'});

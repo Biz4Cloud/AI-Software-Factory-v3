@@ -172,3 +172,25 @@ test('settled questions disappear, planning that waits is not called running, an
  const changed=await page('settings').render(context({...settingsData,'project.get':config},{pendingMaterial:{policy:{independentReview:true,requireOwnerAcceptance:true,allowHostWork:true}},pendingTasks:['t']}));
  assert.match(changed,/You accept every task yourself: no to yes/);assert.doesNotMatch(changed,/Work outside the container:/);
 });
+
+test('external systems are set up, tried and removed in Settings',async()=>{
+ const observer={provider:'ci',executable:'node',args:['status.mjs','{operationRef}'],cwd:'D:/app',timeoutMs:5000,intervalMs:30000,maxChecks:9},data={...settingsData,'external.observers':[observer],'external.testObserver':{ok:false,reason:'Exit <3>'}};
+ const ctx=context(data,{settingsTab:'Services'}),{render,handle}=page('settings');let body=await render(ctx);
+ for(const x of ['status.mjs\n{operationRef}','every 30 s','Not tried','Add a system','testObserver','removeObserver'])assert.ok(body.includes(x),x);
+ const values={provider:'ci',executable:' gh ',args:'run\r\n\r\n{operationRef}',cwd:'D:/app',interval:'60',timeout:'5',maxChecks:'10'};
+ await assert.rejects(handle(ctx,{action:'saveObserver',values}),/already set up/);
+ await handle(ctx,{action:'saveObserver',provider:'ci',values});assert.deepEqual(ctx.sent.at(-1),['external.configureObserver',{provider:'ci',executable:'gh',args:['run','{operationRef}'],cwd:'D:/app',intervalMs:60000,timeoutMs:5000,maxChecks:10}]);
+ await handle(ctx,{action:'testObserver',provider:'ci',values:{operationRef:'7',target:' '}});assert.deepEqual(ctx.sent.at(-1)[1],{provider:'ci',operationRef:'7'});assert.match(await render(ctx),/Exit &lt;3&gt;/);
+ await handle(ctx,{action:'removeObserver',provider:'ci'});assert.deepEqual(ctx.sent.at(-1),['external.removeObserver',{provider:'ci'}]);
+ assert.equal(await handle(context(data,{},false),{action:'removeObserver',provider:'ci'}),false);
+});
+test('a production release is allowed once, only after a yes, and only for approved open work',async()=>{
+ const make=(o={},allowed=[],systems=[{provider:'ci'}])=>({'task.get':{id:'t',workflowId:'w',title:'T',approved:true,status:'IN_PROGRESS',executionMode:'DIRECT',scope:{writes:[]},acceptanceCriteria:[],contributingAgents:[],...o},'workflow.get':{id:'w',type:'PLAN',title:'W',status:'ACTIVE'},'scheduler.status':{tasks:[]},'external.authorizations':allowed,'external.observers':systems,'external.list':[{id:'j',provider:'ci',target:'shop',status:'SUCCEEDED'}]});
+ const show=(...a)=>page('task').render(context(make(...a),{taskId:'t',taskTabs:{t:'Activity'}}));
+ assert.match(await show(),/allowRelease/);assert.match(await show({},[],[]),/first set up the system/);
+ for(const o of [{approved:false},{status:'COMPLETED'},{executionMode:'DECOMPOSED'}])assert.doesNotMatch(await show(o),/allowRelease|Production release/);
+ const body=await show({},[{id:'p1',provider:'ci',target:'shop',reason:'R1',jobId:'j'},{id:'p2',provider:'ci',target:'web',reason:'R2'}]);assert.equal(body.match(/revokeRelease/g).length,1);assert.match(body,/Not used yet/);
+ const message={action:'allowRelease',taskId:'t',workflowId:'w',values:{provider:'ci',target:' shop ',reason:'Now'}},no=context({}, {},false),yes=context({});
+ assert.equal(await page('task').handle(no,message),false);assert.equal(no.sent.length,0);await assert.rejects(page('task').handle(yes,{...message,values:{provider:'ci',target:' ',reason:'x'}}),/exact target/);
+ await page('task').handle(yes,message);assert.deepEqual(yes.sent,[['external.authorizeProduction',{workflowId:'w',taskId:'t',provider:'ci',target:'shop',reason:'Now'}]]);
+});
