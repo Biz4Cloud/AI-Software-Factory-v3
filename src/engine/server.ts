@@ -205,6 +205,7 @@ export async function serve(home: string): Promise<Engine> {
           ...overview(domain,project!,scheduler!,{session:sessionActivity,commits:id=>git!.commits(id)})};
         else if(command==='delivery.retry'&&input&&typeof input==='object'&&'submissionId' in input&&typeof input.submissionId==='string'){gitFailures.delete(input.submissionId);output={requested:true};}
         else if(command==='session.probe'){capability=await runner!.probe();output=capability;}
+        else if(command==='session.checkModel')output=await runner!.checkModel((input as {model?:unknown}|undefined)?.model);
         else if(command==='session.workerProbe'){dockerCapability=await docker!.probe();output=dockerCapability;}
         else if(command==='session.list')output=supervisor!.list();
         else if(command==='session.containers')output=docker!.list();
@@ -262,7 +263,14 @@ export async function serve(home: string): Promise<Engine> {
   try {
     store = new Store(home);
     domain = new Domain(store.db);
-    project = new ProjectConfigStore(store.db, { dataHome: home, canChangeMaterial: (before,after,changes,authorization) => {
+    project = new ProjectConfigStore(store.db, { dataHome: home, profileUses: id => {
+      const d=domain!, open=new Set(d.list<Workflow>('workflow').filter(w=>w.status!=='COMPLETED'&&w.status!=='CANCELLED').map(w=>w.id));
+      const tasks=d.list<Task>('task').filter(t=>open.has(t.workflowId)&&t.status!=='CANCELLED');
+      // A yielded helper continues later with the profile that it started with.
+      const runs=d.list<Attempt>('attempt').filter(a=>a.profileId===id&&(['QUEUED','RUNNING'].includes(a.status)||a.kind==='assistance'&&tasks.some(t=>t.id===a.taskId&&t.status!=='COMPLETED')));
+      return [...new Set([...tasks.filter(t=>t.primaryAgent===id||t.contributingAgents.includes(id)).map(t=>'task "'+t.title+'"'),
+        ...runs.map(a=>a.kind+' run'+(a.taskId?' of task "'+d.get<Task>('task',a.taskId).title+'"':' of "'+d.get<Workflow>('workflow',a.workflowId).title+'"'))])];
+    }, canChangeMaterial: (before,after,changes,authorization) => {
       const changedRepos = new Set([...before.repositories,...after.repositories]
         .filter(r=>JSON.stringify(before.repositories.find(x=>x.id===r.id))!==JSON.stringify(after.repositories.find(x=>x.id===r.id))).map(r=>r.id));
       const global = changes.some(x=>x!=='repositories') || [...before.repositories,...after.repositories].some(r=>changedRepos.has(r.id)&&r.kind==='reference');

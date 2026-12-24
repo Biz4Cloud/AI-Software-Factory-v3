@@ -32,6 +32,7 @@ test('project configuration, editable profiles and prepared references survive r
     store.saveProfile(profile.id, { systemPrompt: 'Replacement role prompt', model: 'sonnet', skills: ['builtin:project-delivery', 'starter:skills/backend.md'], limits: { maxRetries: 2 } });
     assert.equal(launched.systemPrompt, 'Original custom role prompt');
     assert.equal(launched.model, 'opus');
+    for (const model of ['two words', '--help', ' ']) assert.throws(() => store.saveProfile(profile.id, { model }), /model/i);
     assert.equal(store.getProfile(profile.id).limits.deadlineMs, 600000);
     const preview = store.preview(profile.id, { taskId: 'task-1', title: 'Implement', attemptId: 'attempt-1' });
     assert.equal(preview.systemPrompt, 'Replacement role prompt');

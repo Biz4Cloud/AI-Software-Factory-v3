@@ -37,6 +37,8 @@ export interface ConfigurationIssue { code: string; message: string; subject?: s
 export interface ProjectOptions {
   dataHome?: string;
   canChangeMaterial?: (before: ProjectConfig, after: ProjectConfig, changes: string[], revalidation?: unknown) => boolean;
+  /** Unfinished work that still names this profile; empty when it can be deleted. */
+  profileUses?: (profileId: string) => string[];
 }
 type Obj = Record<string, unknown>;
 const object = (value: unknown, what: string): Obj => {
@@ -124,11 +126,17 @@ function updateProfile(previous: AgentProfile, value: unknown): AgentProfile {
   return {
     id:previous.id, templateId:previous.templateId, role:previous.role, name:text(c.name,'Profile name'),
     description:text(c.description,'Profile description',true), responsibilities:strings(c.responsibilities,'Responsibilities'),
-    systemPrompt:text(c.systemPrompt,'Full system prompt'), model:text(c.model,'Model'), skills,
+    systemPrompt:text(c.systemPrompt,'Full system prompt'), model:modelName(c.model), skills,
     toolPreferences:strings(c.toolPreferences,'Tool preferences'), executionContext:c.executionContext,
     limits:{deadlineMs:integer(limits.deadlineMs ?? previous.limits.deadlineMs,'Deadline',1),maxRetries:integer(limits.maxRetries ?? previous.limits.maxRetries,'Maximum retries',0)},
     enabled:flag(c.enabled,'Enabled'),
   };
+}
+/** The name goes to the Claude Code command line. Whether it exists is known only to Claude; see `session.checkModel`. */
+export function modelName(value: unknown): string {
+  const name = text(value,'Model');
+  if (/\s/.test(name) || name.startsWith('-')) throw new Error('Model must be one name without spaces, such as sonnet');
+  return name;
 }
 const initial = (): ProjectConfig => ({
   id:randomUUID(), name:'Factory project', repositories:[], services:[],
@@ -232,6 +240,15 @@ export class ProjectConfigStore {
     const profile=updateProfile(next.profiles[index]!,patch);
     next.profiles[index]=profile; this.write(next); return structuredClone(profile);
   }
+  /** Finished runs keep the profile they recorded; unfinished work must not lose its agent. */
+  deleteProfile(profileId: string): { id: string; deleted: true } {
+    const profile=this.getProfile(profileId);
+    const uses=this.options.profileUses?.(profileId)??[];
+    if (uses.length) throw new Error('Profile '+profile.name+' is still used by unfinished work: '+uses.join(', ')+'. Give this work another profile or finish it first; to stop new work now, disable the profile');
+    const next=this.get();
+    next.profiles=next.profiles.filter(p=>p.id!==profileId);
+    this.write(next); return {id:profileId,deleted:true};
+  }
   resetPrompt(profileId: string): AgentProfile {
     const profile=this.getProfile(profileId);
     const template=templateFor(profile.templateId);
@@ -277,6 +294,7 @@ export class ProjectConfigStore {
       case 'project.profile': return this.getProfile(text(a.id,'Profile ID'));
       case 'project.createProfile': return this.createProfile(text(a.templateId,'Template ID'),a.overrides??{});
       case 'project.saveProfile': return this.saveProfile(text(a.id,'Profile ID'),a.patch);
+      case 'project.deleteProfile': return this.deleteProfile(text(a.id,'Profile ID'));
       case 'project.resetPrompt': return this.resetPrompt(text(a.id,'Profile ID'));
       case 'project.preview': return this.preview(text(a.id,'Profile ID'),a.context);
       default: throw new Error('Unknown project command: '+action);

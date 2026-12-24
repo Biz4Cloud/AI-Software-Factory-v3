@@ -72,6 +72,20 @@ function executionTab(ctx,config){
 }
 
 const looks={planning:['review','plan'],coordinator:['teal','decisions'],development:['build','play'],devops:['pink','settings'],'code-review':['review','eye'],'test-qa':['done','check'],'security-review':['block','decisions']};
+const aliases=['fable','opus','sonnet','haiku'];
+/** The answer Claude gave about a model name during this window session. */
+function modelNote(check){
+ if(!check)return 'Not checked yet. A new name is checked when you save.';
+ if(check.status==='available')return 'Claude accepts this model'+(check.resolved&&check.resolved!==check.model?' and uses '+check.resolved:'')+'.';
+ return check.status==='unavailable'?'Claude does not know this model, or your account cannot use it.':'Could not be checked: '+check.detail;
+}
+const modelField=(config,profile,check)=>help(field('Model','model',profile.model).replace('<input ','<input list="models" '),modelNote(check))+'<datalist id="models">'+[...new Set([...aliases,...config.profiles.map(p=>p.model)])].map(m=>'<option value="'+esc(m)+'"></option>').join('')+'</datalist>';
+async function checkModel(ctx,model){
+ let check;
+ try{check=await ctx.command('session.checkModel',{model});}
+ catch(error){check={model,status:'unknown',detail:error.message};}
+ return (ctx.state.modelChecks??={})[model]=check;
+}
 async function profilesTab(ctx,config){
  const [templates,tasks,requests]=await Promise.all([ctx.command('project.templates'),ctx.command('task.list'),ctx.command('request.list')]);
  const profile=config.profiles.find(p=>p.id===ctx.state.profileId)||config.profiles[0];
@@ -84,10 +98,10 @@ async function profilesTab(ctx,config){
  const about={'task-protocol':'Reads work and submits results.','project-delivery':'Stays inside the approved scope.','targeted-verification':'Runs checks that fit the change.','independent-review':'Reviews work it did not write.'};
  const contexts=['planning','coordinator'].includes(profile.role)?[['host','This computer']]:[['container','Container'],['host','This computer']];
  let right=card(profile.name,editForm({action:'saveProfile',id:profile.id},
-  check('Enabled','enabled',profile.enabled,'A disabled profile gets no new work.')+grid(field('Name','name',profile.name),field('Model','model',profile.model),select('Runs in','executionContext',choices(contexts),profile.executionContext))+field('What it is for','description',profile.description,{multiline:true})+limits(profile.limits)+
+  check('Enabled','enabled',profile.enabled,'A disabled profile gets no new work.')+grid(field('Name','name',profile.name),modelField(config,profile,ctx.state.modelChecks?.[profile.model]),select('Runs in','executionContext',choices(contexts),profile.executionContext))+field('What it is for','description',profile.description,{multiline:true})+limits(profile.limits)+
   '<h3>Instructions</h3><div class="prompt">'+field('Full system prompt','systemPrompt',profile.systemPrompt,{multiline:true})+'</div>'+many('Responsibilities','responsibilities',profile.responsibilities)+
   '<h3>Skills</h3><div class="grid">'+builtins.map(k=>{const id=k.replace('builtin:','');return check(id.replaceAll('-',' ').replace(/^./,c=>c.toUpperCase()),'builtinSkills',profile.skills.includes(k),about[id]||'',k);}).join('')+'</div>'+grid(many('Skills from your project','projectSkills',profile.skills.filter(x=>!x.startsWith('builtin:'))),many('Tool preferences','toolPreferences',profile.toolPreferences)),
-  {label:'Save profile',hint:'Running sessions keep the settings they started with.'}),{key:'profile',right:act('Reset instructions to the template',{action:'resetPrompt',id:profile.id})});
+  {label:'Save profile',hint:'Running sessions keep the settings they started with.'}),{key:'profile',right:'<div class="actions">'+act('Check this model',{action:'checkModel',model:profile.model})+act('Reset instructions to the template',{action:'resetPrompt',id:profile.id})+act('Delete profile',{action:'deleteProfile',id:profile.id},{icon:'cross'})+'</div>'});
  const preview=ctx.state.settingsPreview,block=(title,value)=>details(title,'<pre>'+esc(typeof value==='string'?value:JSON.stringify(value,null,2))+'</pre>');
  right+=card('See what the agent receives',note('Shows the saved profile together with the work you choose. What a run really received is recorded in Agents & Logs.')+form({action:'previewProfile',id:profile.id},select('For','contextId',[{value:'',label:'Profile only'},...tasks.map(t=>({value:'task:'+t.id,label:'Task: '+t.title})),...requests.map(r=>({value:'request:'+r.id,label:'Request: '+r.title}))],ctx.state.previewContextId||''),'Show preview')+
   (preview?.profile.id===profile.id?block('Full system prompt',preview.systemPrompt)+preview.skills.map(s=>block(s.reference,s.instructions||'Project skill reference')).join('')+block('Profile',preview.profile)+block('Project context',preview.project)+(preview.savedTask?block('Saved task definition',preview.savedTask):'')+(preview.savedRequest?block('Saved work request',preview.savedRequest):'')+block('Engine instructions (run details are added at the start)',preview.protocol):''),{key:'preview'});
@@ -138,7 +152,7 @@ async function confirmMaterial(ctx,revalidation,shown=false){
  }
 }
 const replace=(items,id,item)=>id?items.map(x=>x.id===id?item:x):[...items,item];
-async function confirm(ctx,label){return await ctx.vscode.window.showWarningMessage(label,{modal:true},'Remove')==='Remove';}
+async function confirm(ctx,label,yes='Remove'){return await ctx.vscode.window.showWarningMessage(label,{modal:true},yes)===yes;}
 
 async function handle(ctx,msg){
  const v=msg.values||{};
@@ -210,8 +224,18 @@ async function handle(ctx,msg){
   const profile=await ctx.command('project.createProfile',{templateId:v.templateId,overrides:v.name?.trim()?{name:v.name.trim()}:{}});
   ctx.state.profileId=profile.id;ctx.state.settingsPreview=undefined;return true;
  }
+ if(msg.action==='checkModel'){await checkModel(ctx,msg.model);return true;}
+ if(msg.action==='deleteProfile'){
+  const {profiles}=await ctx.command('project.get'),profile=profiles.find(p=>p.id===msg.id);
+  if(!profile)throw Error('This profile no longer exists.');
+  const last=!profiles.some(p=>p.id!==profile.id&&p.enabled&&p.role===profile.role);
+  if(!await confirm(ctx,'Delete the profile '+profile.name+'? Its instructions and settings are lost. Finished runs stay in the history.'+(last?' No other enabled profile has this role: work that needs it will wait until you create one from the template.':''),'Delete'))return false;
+  await ctx.command('project.deleteProfile',{id:profile.id});ctx.state.profileId=ctx.state.settingsPreview=undefined;return true;
+ }
  if(msg.action==='saveProfile'){
-  await ctx.command('project.saveProfile',{id:msg.id,patch:{name:required(v.name,'Profile name'),description:String(v.description||''),model:required(v.model,'Model'),systemPrompt:required(v.systemPrompt,'System prompt'),executionContext:v.executionContext,responsibilities:list(v.responsibilities),skills:[...new Set([...(v.builtinSkills||[]),...list(v.projectSkills)])],toolPreferences:list(v.toolPreferences),limits:{deadlineMs:minutes(v.deadline),maxRetries:numeric(v.maxRetries,'Retries')},enabled:!!v.enabled}});
+  const model=required(v.model,'Model'),saved=(await ctx.command('project.get')).profiles.find(p=>p.id===msg.id);
+  if(model!==saved?.model&&(await checkModel(ctx,model)).status==='unavailable'&&!await confirm(ctx,'Claude does not know the model '+model+', or your account cannot use it. Runs with this profile would fail.','Save anyway'))return false;
+  await ctx.command('project.saveProfile',{id:msg.id,patch:{name:required(v.name,'Profile name'),description:String(v.description||''),model,systemPrompt:required(v.systemPrompt,'System prompt'),executionContext:v.executionContext,responsibilities:list(v.responsibilities),skills:[...new Set([...(v.builtinSkills||[]),...list(v.projectSkills)])],toolPreferences:list(v.toolPreferences),limits:{deadlineMs:minutes(v.deadline),maxRetries:numeric(v.maxRetries,'Retries')},enabled:!!v.enabled}});
   ctx.state.settingsPreview=undefined;return true;
  }
  if(msg.action==='resetPrompt'){

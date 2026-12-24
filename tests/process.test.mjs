@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {ProcessSupervisor} from '../dist/runtime/process.js';
-import {ClaudeHostRunner} from '../dist/agents/session.js';
+import {modelVerdict,ClaudeHostRunner} from '../dist/agents/session.js';
 import {processControl,parsePs} from '../dist/runtime/process-control.js';
 
 const {control}=await processControl();
@@ -36,8 +36,17 @@ test('known missing executable is BLOCKED by actual capability probe, not a simu
  try{
   const runner=new ClaudeHostRunner(supervisor,undefined,undefined,{dataHome:process.cwd(),mcpUrl:'http://127.0.0.1/mcp',executable:'/nonexistent/factory-claude-cli'});
   const cap=await runner.probe();
+  const check=await runner.checkModel('sonnet');assert.equal(check.status,'unknown');assert.match(check.detail,/not found/);
+  await assert.rejects(runner.checkModel('--version'),/Model/);
   assert.equal(cap.available,false);assert.match(cap.reason,/not found/);assert.equal(supervisor.list().length,0);
  }finally{db.close();}
+});
+test('only a not-found answer from Claude counts against a model name',()=>{
+ const say=o=>JSON.stringify({type:'result',...o});
+ assert.deepEqual(modelVerdict('haiku',say({is_error:false,modelUsage:{'full-name':{}}})),{model:'haiku',status:'available',resolved:'full-name'});
+ assert.equal(modelVerdict('sonet',say({is_error:true,api_error_status:404,result:'No such model'}),{code:1}).status,'unavailable');
+ const limit=modelVerdict('opus',say({is_error:true,api_error_status:429,result:'Usage limit'}),{code:1});assert.equal(limit.status,'unknown');assert.equal(limit.detail,'Usage limit');
+ assert.match(modelVerdict('opus','',{killed:true}).detail,/in time/);assert.equal(modelVerdict('opus','not json').status,'unknown');
 });
 test('ps output of a POSIX host is parsed into pid, group, start and state',()=>{
  const rows=parsePs('  101    101 Thu Dec 24 04:00:01 2026 Ss\n  102    101 Thu Dec 24 04:00:02 2026 S+\n');

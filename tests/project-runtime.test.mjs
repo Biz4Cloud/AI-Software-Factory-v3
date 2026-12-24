@@ -40,6 +40,12 @@ test('runtime applies project commands, protects active scope and persists confi
     const imported=await command('plan.import', { id: 'plan', title: 'Project work', sourceRef:'TaskPlan.md', tasks:[{ id: 'task', title: 'App change', description: 'Only modify application', scope: { writes: [{ repoId: 'app', path: 'src' }] }, deliverables: ['Outcome'], acceptanceCriteria: [{ id: 'AC', description: 'Outcome verified' }], executionMode: 'DIRECT', primaryAgent: profile.id }] });
     assert.equal(imported.workflow.status,'DRAFT');
     await command('plan.edit',{id:'plan',taskId:'task',patch:{description:'Modify only app source'}});
+    const spare = await command('project.createProfile', { templateId: 'development' });
+    assert.deepEqual(await command('project.deleteProfile', { id: spare.id }), { id: spare.id, deleted: true });
+    await assert.rejects(command('project.profile', { id: spare.id }), error => /Unknown profile/.test(JSON.parse(error.stdout).error.message));
+    await assert.rejects(command('project.deleteProfile', { id: spare.id }));
+    const primary = (await command('task.get', { id: 'task' })).primaryAgent;
+    await assert.rejects(command('project.deleteProfile', { id: primary }), error => /unfinished work: task "App change"/.test(JSON.parse(error.stdout).error.message));
     await command('workflow.approve', { id: 'plan' }); // Low-level alias applies plan validation.
     const start=JSON.parse((await run('plan','start','--json',JSON.stringify({id:'plan'}))).stdout);
     assert.equal(start.data.status,'ACTIVE');
@@ -76,6 +82,9 @@ test('runtime applies project commands, protects active scope and persists confi
     await command('request.create',{id:'direct',title:'Known correction',description:'Explicit direct correction'});
     const authorizedRequest=await command('request.authorize',{id:'direct',start:false,proposal:{solution:'Change app',expectedOutcome:'Build passes',tasks:[{id:'direct-work',title:'Change app',description:'Change app source',scope:{writes:[{repoId:'app',path:'src'}]},deliverables:['Source'],acceptanceCriteria:[{id:'AC',description:'Build passes'}],executionMode:'DIRECT',primaryAgent:profile.id}]}});
     assert.equal(authorizedRequest.workflow.status,'APPROVED');assert.equal(authorizedRequest.tasks.length,1);assert.equal(authorizedRequest.tasks[0].approved,true);
+    await command('workflow.cancel', { id: 'direct', reason: 'No longer needed' });
+    assert.equal((await command('project.deleteProfile', { id: primary })).deleted, true);
+    assert.equal((await command('report.get', { workflowId: 'plan' })).rows.length, 1); // History stays readable.
   } finally {
     await run('runtime', 'stop').catch(() => {});
     await rm(root, { recursive: true, force: true });

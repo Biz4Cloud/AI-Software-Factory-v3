@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { mkdir,mkdtemp,writeFile,rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Attempt,Task,Workflow } from '../domain/index.js';
-import type { ProjectConfigStore } from '../project/config.js';
+import { modelName,type ProjectConfigStore } from '../project/config.js';
 import type { TaskMcp } from '../mcp/task.js';
 import { ProcessSupervisor,type ManagedProcess } from '../runtime/process.js';
 import { processControlCapability } from '../runtime/process-control.js';
@@ -14,6 +14,8 @@ const exec=promisify(execFile);
 const readOnly=(a:Attempt)=>['planning','coordination','investigation','verification'].includes(a.kind);
 type Obj=Record<string,unknown>;
 export interface ClaudeProbe {available:boolean;reason?:string;version?:string;authenticated?:boolean;supportsResume:boolean;supportsSettingSources?:boolean;}
+/** `unknown` means Claude gave no answer about the model; it says nothing against the name. */
+export interface ModelCheck {model:string;status:'available'|'unavailable'|'unknown';resolved?:string;detail?:string;}
 export interface HostRunnerOptions {dataHome:string;mcpUrl:string;executable?:string;}
 export interface SessionLaunchOptions {resume?:string;context?:unknown;credentials?:Record<string,string>;}
 const safeProbeOpts=()=>({timeout:5000,maxBuffer:256*1024,encoding:'utf8' as const,windowsHide:true,env:hostEnvironment()});
@@ -21,6 +23,14 @@ const mandatory=['--print','--model','--output-format','--verbose','--system-pro
 /** Claude Code may print a pair as `--system-prompt[-file]`; a flag is advertised if its name appears either way. */
 export const advertises=(help:string,flag:string)=>help.includes(flag)||(flag.endsWith('-file')&&help.includes(flag.slice(0,-5)+'[-file]'));
 const asObject=(v:unknown):Obj=>v&&typeof v==='object'&&!Array.isArray(v)?v as Obj:{};
+
+/** Only a "not found" answer from Claude counts against a name; a login, network or usage problem does not. */
+export function modelVerdict(model:string,stdout:string,failure?:{killed?:boolean;code?:unknown}):ModelCheck{
+ let answer:Obj={};try{answer=asObject(JSON.parse(stdout));}catch{/* no structured answer */}
+ if(answer.type==='result'&&answer.is_error!==true&&!failure){const resolved=Object.keys(asObject(answer.modelUsage))[0];return {model,status:'available',...(resolved?{resolved}:{})};}
+ const detail=typeof answer.result==='string'&&answer.result?answer.result:failure?.killed?'Claude did not answer in time':failure?.code==='ENOENT'?'Claude Code executable not found on PATH':'Claude Code gave no usable answer';
+ return {model,status:answer.api_error_status===404?'unavailable':'unknown',detail};
+}
 
 export class ClaudeHostRunner {
  private executable:string;
@@ -35,6 +45,21 @@ export class ClaudeHostRunner {
   finally{this.probing=undefined;}
  }
  status(){return this.capability??{available:false,supportsResume:false,reason:'Claude Code probe not yet performed'};}
+ /** Claude Code cannot list models, so one minimal request is the only real answer. Uses the login of this computer. */
+ async checkModel(value:unknown):Promise<ModelCheck>{
+  const model=modelName(value);
+  let stdout='',failure:{killed?:boolean;code?:unknown}|undefined;
+  try{
+   this.resolved??=await resolveExecutable(this.executable,['node_modules','@anthropic-ai','claude-code','bin','claude.exe']);
+   const args=['--print','--model',model,'--output-format','json','--tools','','--strict-mcp-config','--no-session-persistence','--settings',JSON.stringify({disableAllHooks:true}),'--system-prompt','Reply with OK.','OK'];
+   if(this.capability?.supportsSettingSources)args.push('--setting-sources','');
+   // Shorter than the ten seconds that the command line waits for an answer.
+   const running=exec(this.resolved,args,{...safeProbeOpts(),timeout:8500,cwd:this.options.dataHome});
+   running.child.stdin?.end();
+   stdout=(await running).stdout;
+  }catch(e){failure=e as typeof failure;stdout=String((e as {stdout?:unknown}).stdout??'');}
+  return modelVerdict(model,stdout,failure);
+ }
  private async detect():Promise<ClaudeProbe>{
   const control=await processControlCapability();
   if(!control.available)return {available:false,supportsResume:false,reason:control.reason};

@@ -85,6 +85,20 @@ test('settings are saved in engine units and invalid numbers are refused',async(
  await handle(ctx,{action:'saveCredential',serviceId:'db',key:'DB_PASSWORD',values:{mechanism:'environment',reference:'NEW',configKey:'DB_PASSWORD'}});assert.deepEqual(last()[1].services[0].credentials,[{mechanism:'environment',reference:'NEW',configKey:'DB_PASSWORD'}]);
  const no=context(settingsData,{},false);await handle(no,{action:'removeRepository',id:'app'});assert.ok(!no.sent.some(x=>x[0]==='project.configure'),'nothing is removed without a yes');
 });
+test('a new model name is checked with Claude before it is saved, and a profile is deleted only after a yes',async()=>{
+ const {render,handle}=page('settings'),values={name:'D',systemPrompt:'S',executionContext:'container',deadline:'2',maxRetries:'1',enabled:true};
+ const make=(status,answer)=>context({...settingsData,'session.checkModel':({model})=>({model,status,resolved:'full-'+model,detail:'Usage limit'})},{settingsTab:'Agent profiles',profileId:'dev'},answer),did=(ctx,name)=>ctx.sent.filter(x=>x[0]===name).length;
+ const save=(ctx,model)=>handle(ctx,{action:'saveProfile',id:'dev',values:{...values,model}});
+ const same=make('available');await save(same,'sonnet');assert.equal(did(same,'session.checkModel'),0);assert.equal(did(same,'project.saveProfile'),1);
+ const typo=make('unavailable',false);assert.equal(await save(typo,'sonet'),false);assert.equal(did(typo,'project.saveProfile'),0);
+ const anyway=make('unavailable');await save(anyway,'sonet');assert.equal(did(anyway,'project.saveProfile'),1);
+ const offline=make('unknown',false);await save(offline,'opus');assert.equal(did(offline,'project.saveProfile'),1,'a check without an answer does not block');
+ const ctx=make('available');assert.match(await render(ctx),/Not checked yet/);await handle(ctx,{action:'checkModel',model:'sonnet'});assert.match(await render(ctx),/uses full-sonnet/);
+ assert.match(await render(ctx),/<input list="models" name="model"/);
+ const no=make('available',false);assert.equal(await handle(no,{action:'deleteProfile',id:'dev'}),false);assert.equal(did(no,'project.deleteProfile'),0);
+ let asked='';ctx.vscode.window.showWarningMessage=async(text,o,label)=>{asked=text;return label;};
+ await handle(ctx,{action:'deleteProfile',id:'dev'});assert.deepEqual(ctx.sent.at(-1),['project.deleteProfile',{id:'dev'}]);assert.match(asked,/No other enabled profile/);assert.equal(ctx.state.profileId,undefined);
+});
 test('a change that affects tasks is applied only after its exact list was shown and a reason given',async()=>{
  const {render,handle}=page('settings');let affected='t',paused=true;
  const configure=input=>{if(!input.revalidation)throw Error('Settle affected work and revalidate prerequisites, evidence');if(input.revalidation.taskIds.join()!==affected)throw Error('Confirm affected task IDs: '+affected);if(!paused)throw Error('Pause affected workflow');};
