@@ -121,7 +121,8 @@ export class ClaudeHostRunner {
   let token:string|undefined;
   try{
    token=this.mcp.issueCredential(a.id,deadlineMs+30_000);
-   await writeFile(mcpFile,JSON.stringify({mcpServers:{'factory-task':{type:'http',url:this.options.mcpUrl,headers:{Authorization:'Bearer '+token}}}}),{mode:0o600,flag:'wx'});
+   // Claude Code otherwise defers MCP tools: a run that does not search for them ends without submitting its result.
+   await writeFile(mcpFile,JSON.stringify({mcpServers:{'factory-task':{type:'http',alwaysLoad:true,url:this.options.mcpUrl,headers:{Authorization:'Bearer '+token}}}}),{mode:0o600,flag:'wx'});
    await writeFile(promptFile,profile.systemPrompt,{mode:0o600,flag:'wx'});
    // Explicit profile tools are preferences, not project resource access controls.
    const readonly=readOnly(a)&&a.kind!=='verification';

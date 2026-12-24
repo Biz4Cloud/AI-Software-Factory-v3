@@ -93,6 +93,29 @@ test('targeted failed-helper retry preserves requester and scope, then resumes a
   assert.equal(s.intent(resumed).continuation.assistance[0].content.result,'Build fixed');
  }finally{db.close();}
 });
+test('the run that corrects a result is told why it was sent back',()=>{
+ const {db,d,s,task,activate}=setup();
+ try{
+  task('a','src');activate();
+  const [work]=s.schedule();assert.equal(s.intent(work).context,undefined);
+  s.report(work,'submit',{outcome:'Done',checks:[{criterionId:'a',result:'PASS'}]});s.settle(work.id,'SUCCEEDED');
+  let submissionId=d.get('task','a').submissionId;d.execute('task.candidate',{id:'a',submissionId,candidateDigest:'digest-1'});
+  const [review]=s.schedule();assert.equal(review.kind,'verification');
+  s.report(review,'review',{submissionId,result:'FAIL',candidateDigest:'digest-1',findings:[{path:'src/cart.js',issue:'Not rounded to cents'}]});s.settle(review.id,'SUCCEEDED');
+  const [fix]=s.schedule();assert.equal(fix.kind,'implementation');
+  const {correction}=s.intent(fix).context;
+  assert.equal(correction.submissionId,submissionId);assert.match(JSON.stringify(correction.findings),/Not rounded to cents/);assert.match(correction.instruction,/sent back/);
+  // A retry of the correction still knows it, and the owner's own reason arrives the same way.
+  s.settle(fix.id,'FAILED','Provider failed');
+  const again=s.dispatch('scheduler.retryAttempt',{id:fix.id,reason:'Try again'});
+  assert.match(JSON.stringify(s.intent(again).continuation),/Not rounded to cents/);
+  s.admit();s.report(d.get('attempt',again.id),'submit',{outcome:'Rounded',checks:[{criterionId:'a',result:'PASS'}]});s.settle(again.id,'SUCCEEDED');
+  submissionId=d.get('task','a').submissionId;d.execute('task.candidate',{id:'a',submissionId,candidateDigest:'digest-2'});
+  d.execute('task.reopen',{id:'a',reason:'Use euro cents'});
+  const next=s.schedule().find(a=>a.kind==='implementation').id,own=s.intent(d.get('attempt',next)).context.correction;
+  assert.equal(own.reason,'Use euro cents');assert.deepEqual(own.findings,[]);
+ }finally{db.close();}
+});
 test('a review that cannot approve the captured candidate is refused at call time, and a verification without a result is visible',async()=>{
  const {db,d,s,task,activate}=setup();
  task('a','src');activate();

@@ -208,7 +208,8 @@ export class DockerWorkerRunner {
   let token:string|undefined;
   try{
    token=this.mcp.issueCredential(a.id,deadlineMs+30000);
-   await writeFile(join(secretsDir,'mcp.json'),JSON.stringify({mcpServers:{'factory-task':{type:'http',url:cap.mcpUrl??this.options.mcpUrl,headers:{Authorization:'Bearer '+token}}}}),{mode:0o600,flag:'wx'});
+   // Claude Code otherwise defers MCP tools: a run that does not search for them ends without submitting its result.
+   await writeFile(join(secretsDir,'mcp.json'),JSON.stringify({mcpServers:{'factory-task':{type:'http',alwaysLoad:true,url:cap.mcpUrl??this.options.mcpUrl,headers:{Authorization:'Bearer '+token}}}}),{mode:0o600,flag:'wx'});
    await writeFile(join(secretsDir,'system.txt'),profile.systemPrompt,{mode:0o600,flag:'wx'});
    const mounts=[...layout.mounts,{source:cacheDir,target:'/factory/cache',readOnly:false},{source:configDir,target:'/factory/state',readOnly:false},{source:secretsDir,target:'/factory/input',readOnly:true}];
    const args=['container','create','--pull','never','--name',r.name,'--label',ownershipKey+'='+r.owner,'--label',attemptKey+'='+a.id,...(cap.route==='bridge'?routeCandidates(this.options.mcpUrl)[1]!.network:['--network','host']),'--init','--interactive','--workdir',layout.cwd,'--entrypoint','claude'];

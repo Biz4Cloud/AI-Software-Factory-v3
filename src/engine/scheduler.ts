@@ -67,10 +67,25 @@ export class Scheduler {
   if(kind==='verification'&&task&&(task.scope.writes.length||task.requiredDelivery)&&(!task.submissionId||!this.domain.get<Submission>('submission',task.submissionId).candidateDigest))throw Error('Capture source candidate before verification');
   const d:Intent={writes:kind==='implementation'?task?.scope.writes??[]:[],resources:kind==='implementation'?task?.scope.resources??[]:[]};
   const intent=this.validateIntent(task,p.intent,d);
+  const correction=kind==='implementation'&&task?this.correction(task):undefined;
+  if(correction){if(intent.continuation)intent.continuation={...(intent.continuation as Obj),correction};else intent.context={correction};}
   if((!['implementation','assistance'].includes(kind)||!['development','devops'].includes(profile.role))&&intent.writes.length)throw Error('Non-writing role cannot declare source changes');
   const a=this.domain.execute('attempt.create',p) as Attempt;
   this.store('scheduler_intents',a.id,intent);
   return a;
+ }
+ /** Why the last result was sent back. A new session cannot know this, and finished-looking source would make it submit the same result again. */
+ private correction(t:Task):Obj|undefined{
+  const last=this.domain.list<Submission>('submission',{taskId:t.id}).at(-1);
+  if(!last||t.submissionId)return;
+  const events=this.domain.execute('event.list',{workflowId:t.workflowId,taskId:t.id}) as {name:string;reason?:string}[];
+  const reopened=events.slice(events.findLastIndex(e=>e.name==='task.submitted')+1).findLast(e=>e.name==='task.reopened');
+  if(!reopened)return;
+  const evidence=this.domain.list<Attempt>('attempt',{taskId:t.id}).filter(a=>a.kind==='verification'&&a.submissionId===last.id).flatMap(a=>this.reports(a.id)).filter(r=>r.content.result==='FAIL');
+  return {instruction:'Your result was sent back. The source already holds that result and it is not acceptable as it is. Correct what is listed here within the approved scope, check it, and then submit. Do not submit the unchanged result again; if you disagree with a finding, use report_blocker with the reason.',
+   reason:reopened.reason,submissionId:last.id,
+   findings:evidence.filter(r=>r.action==='review').map(r=>r.content.findings),
+   failedCriteria:evidence.filter(r=>r.action==='check').map(r=>({criterionId:r.content.criterionId,evidence:r.content.evidence}))};
  }
  waiting(a:Attempt):Waiting[]{
   if(a.status!=='QUEUED')return [{code:'NOT_QUEUED'}];
