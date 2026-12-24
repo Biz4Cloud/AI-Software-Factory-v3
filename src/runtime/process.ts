@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { readFile, readdir } from 'node:fs/promises';
 import type { DatabaseSync } from 'node:sqlite';
+import { processControl, windowsTicks, type ProcessControl } from './process-control.js';
 
 export type Outcome='SUCCEEDED'|'FAILED'|'CANCELLED';
 export interface ProcessRecord {
  attemptId:string;executable:string;cwd:string;metadata?:unknown;state:'STARTING'|'RUNNING'|'EXITED'|'BLOCKED';
- requestedAt:string;startedAt?:string;endedAt?:string;lastActivityAt?:string;lastOutputAt?:string;pid?:number;identity?:string;
+ requestedAt:string;startedAt?:string;endedAt?:string;lastActivityAt?:string;lastOutputAt?:string;pid?:number;identity?:string;tree?:Record<string,string>;exitTicks?:string;
  providerSessionRef?:string;code?:number|null;signal?:string|null;reason?:string;outcome?:Outcome;continuation?:unknown;
 }
 export interface ProcessResult {attemptId:string;settled:boolean;outcome:Outcome;reason:string;code:number|null;signal:string|null;providerSessionRef?:string;}
@@ -17,51 +17,47 @@ export interface ProcessSpec {
 }
 export interface ManagedProcess {record:ProcessRecord;completion:Promise<ProcessResult>;stop(reason:string):Promise<ProcessResult>;}
 const now=()=>new Date().toISOString(),sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
-const readStat=async(pid:number)=>{
- try{
-  const raw=await readFile('/proc/'+pid+'/stat','utf8');
-  const fields=raw.slice(raw.lastIndexOf(')')+2).split(' ');
-  return {state:fields[0],group:Number(fields[2]),start:fields[19]};
- }catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT'||(e as NodeJS.ErrnoException).code==='ESRCH')return;throw e;}
+const control=async()=>{
+ const {control:c,reason}=await processControl();
+ if(!c)throw Error(reason);
+ return c;
 };
-async function identity(pid:number):Promise<string|undefined>{
- if(process.platform!=='linux')return;
- const stat=await readStat(pid);
- if(!stat||!stat.start)return;
- const boot=(await readFile('/proc/sys/kernel/random/boot_id','utf8')).trim();
- return boot+':'+stat.start;
-}
-async function groupMembers(pid:number):Promise<Map<number,string>>{
- const members=new Map<number,string>();
- try{process.kill(-pid,0);}catch(e){if((e as NodeJS.ErrnoException).code==='ESRCH')return members;throw e;}
- for(const entry of await readdir('/proc'))if(/^\d+$/.test(entry)){
-  const stat=await readStat(Number(entry));
-  if(stat?.group===pid&&stat.start&&stat.state!=='Z'&&stat.state!=='X')members.set(Number(entry),stat.start);
- }
- return members;
-}
-async function groupAlive(pid:number):Promise<boolean>{return (await groupMembers(pid)).size>0;}
-function signalGroup(pid:number,signal:NodeJS.Signals){try{process.kill(-pid,signal);}catch(e){if((e as NodeJS.ErrnoException).code!=='ESRCH')throw e;}}
-/** Verify the recorded leader before first signal; if it exits, verify an observed member before escalation. */
-async function terminate(pid:number,expected:string|undefined):Promise<boolean>{
- const before=await groupMembers(pid);
+const tickNow=()=>String(windowsTicks(Date.now()));
+async function owned(c:ProcessControl,r:ProcessRecord):Promise<Map<number,string>>{return r.pid?c.members(r.pid,r.tree,r.exitTicks):new Map();}
+async function alive(c:ProcessControl,r:ProcessRecord):Promise<boolean>{return (await owned(c,r)).size>0;}
+/** Verify the recorded leader before the first POSIX signal; Windows members are proven individually by creation time. */
+async function terminate(c:ProcessControl,r:ProcessRecord):Promise<boolean>{
+ const pid=r.pid,expected=r.identity;
+ if(!pid)return true;
+ const before=await owned(c,r);
  if(!before.size)return true;
- const current=await identity(pid);
- if(!expected||!current)return false;
- if(current!==expected)return true; // old leader no longer exists; never signal reused PID
- signalGroup(pid,'SIGTERM');
- for(let i=0;i<10;i++){if(!await groupAlive(pid))return true;await sleep(100);}
- const after=await groupMembers(pid);
+ if(!c.ownedOnly){
+  const current=await c.identity(pid);
+  if(!expected||!current)return false;
+  if(current!==expected)return true; // old leader no longer exists; never signal reused PID
+ }
+ await c.signal(pid,'TERM',before);
+ for(let i=0;i<10;i++){if(!await alive(c,r))return true;await sleep(100);}
+ const after=await owned(c,r);
  if(!after.size)return true;
- const leader=await identity(pid);
- if(leader&&leader!==expected)return true;
- if(leader!==expected&&![...after].some(([member,start])=>before.get(member)===start))return false;
- signalGroup(pid,'SIGKILL');
- for(let i=0;i<10;i++){if(!await groupAlive(pid))return true;await sleep(100);}
- return !await groupAlive(pid);
+ if(!c.ownedOnly){
+  const leader=await c.identity(pid);
+  if(leader&&leader!==expected)return true;
+  if(leader!==expected&&![...after].some(([member,start])=>before.get(member)===start))return false;
+ }
+ await c.signal(pid,'KILL',after);
+ for(let i=0;i<10;i++){if(!await alive(c,r))return true;await sleep(100);}
+ return !await alive(c,r);
 }
-
-/** Owns ordinary POSIX process groups. Unknown orphan identities are conservative blockers. */
+/** Persisted descendant snapshot (Windows only) so recovery can prove ownership after the leader has exited. */
+async function refreshTree(c:ProcessControl,r:ProcessRecord):Promise<boolean>{
+ if(!c.ownedOnly||!r.pid||!r.tree)return false;
+ const found=await c.members(r.pid,r.tree,r.exitTicks);
+ let changed=false;
+ for(const [id,identity] of found)if(r.tree[String(id)]!==identity){r.tree[String(id)]=identity;changed=true;}
+ return changed;
+}
+/** Owns the supervised launch: POSIX process groups, or a creation-time-verified tree on Windows. Unknown orphan identities are conservative blockers. */
 export class ProcessSupervisor {
  private active=new Map<string,ManagedProcess>();
  constructor(private readonly db:DatabaseSync){
@@ -80,7 +76,7 @@ export class ProcessSupervisor {
   this.save(r);
  }
  async launch(spec:ProcessSpec):Promise<ManagedProcess>{
-  if(process.platform!=='linux')throw Error('Process tree supervision has not been validated on this host OS');
+  const c=await control();
   if(this.get(spec.attemptId))throw Error('Attempt already has a process identity; create a new attempt');
   if(!Number.isSafeInteger(spec.deadlineMs)||spec.deadlineMs<=0||spec.deadlineMs>2147483647)throw Error('Unsupported process deadline');
   const r:ProcessRecord={attemptId:spec.attemptId,executable:spec.executable,cwd:spec.cwd,metadata:spec.metadata,state:'STARTING',requestedAt:now()};
@@ -92,20 +88,23 @@ export class ProcessSupervisor {
   let stopped:string|undefined,providerError:string|undefined,launchError:string|undefined,finish!: (v:ProcessResult)=>void;
   let identityReady:Promise<void>=Promise.resolve();
   const completion=new Promise<ProcessResult>(resolve=>{finish=resolve;});
-  let finalizing=false;
+  let finalizing=false,treeTimer:NodeJS.Timeout|undefined;
   const deadline=setTimeout(()=>{void stop('Session deadline exceeded');},spec.deadlineMs);
   const finalize=async(code:number|null,signal:NodeJS.Signals|null)=>{
    if(finalizing)return;finalizing=true;clearTimeout(deadline);
-   await identityReady;
+   await identityReady;if(treeTimer)clearInterval(treeTimer);
    if(!stopped&&!launchError&&!providerError&&code===0&&spec.validateResult)providerError=spec.validateResult();
    let settled=true,reason=stopped??launchError??providerError??(code===0?'Process exited normally':'Process exited with code '+code+(signal?' / '+signal:''));
    try{
-    if(r.pid&&await groupAlive(r.pid)){
-     const current=await identity(r.pid);
-     // A reused group leader is not our process. Never signal it.
-     if(current&&r.identity&&current!==r.identity){settled=true;}
-     else if(!r.identity){settled=false;reason='Process group survived without verified launch identity';}
-     else {settled=await terminate(r.pid,r.identity);if(!settled)reason='Process group did not settle';}
+    if(r.pid&&await alive(c,r)){
+     if(c.ownedOnly){settled=await terminate(c,r);if(!settled)reason='Owned process tree did not settle';}
+     else{
+      const current=await c.identity(r.pid);
+      // A reused group leader is not our process. Never signal it.
+      if(current&&r.identity&&current!==r.identity){settled=true;}
+      else if(!r.identity){settled=false;reason='Process group survived without verified launch identity';}
+      else {settled=await terminate(c,r);if(!settled)reason='Process group did not settle';}
+     }
     }
    }catch(e){settled=false;reason='Could not verify process group settlement: '+String(e);}
    const outcome=stopped?(stopped==='Session deadline exceeded'?'FAILED':'CANCELLED'):!launchError&&!providerError&&code===0&&!signal?'SUCCEEDED':'FAILED';
@@ -117,7 +116,7 @@ export class ProcessSupervisor {
   const stop=async(reason:string):Promise<ProcessResult>=>{
    if(finalizing)return completion;
    stopped=reason;await identityReady;
-   try{if(r.pid&&!(await terminate(r.pid,r.identity)))void finalize(null,null);}
+   try{if(r.pid){if(c.ownedOnly&&r.tree)await refreshTree(c,r);if(!(await terminate(c,r)))void finalize(null,null);}}
    catch(e){launchError='Could not terminate process: '+String(e);void finalize(null,null);}
    setTimeout(()=>{if(!finalizing)void finalize(null,null);},2500).unref();
    return completion;
@@ -145,14 +144,15 @@ export class ProcessSupervisor {
   await new Promise<void>(resolve=>{
    child.once('spawn',()=>{
     r.pid=child.pid;r.startedAt=now();r.state='RUNNING';this.save(r);
-    identityReady=(async()=>{try{if(r.pid)r.identity=await identity(r.pid);this.save(r);}catch(e){this.log(r,'engine','Process identity unavailable: '+String(e));}})();
+    identityReady=(async()=>{try{if(r.pid)r.identity=await c.identity(r.pid);if(c.ownedOnly&&r.pid&&r.identity){r.tree={[String(r.pid)]:r.identity};const snap=()=>{if(finalizing)return;void refreshTree(c,r).then(changed=>{if(changed&&!finalizing)this.save(r);}).catch(()=>{});};if(!finalizing){setTimeout(snap,500).unref();treeTimer=setInterval(snap,2000);treeTimer.unref();}}this.save(r);}catch(e){this.log(r,'engine','Process identity unavailable: '+String(e));}})();
     resolve();
    });
    child.once('error',e=>{launchError='Launch error: '+e.message;this.log(r,'engine',launchError);resolve();});
    child.once('exit',(code,signal)=>{
     // A leaked child can hold stdout/stderr open after the leader has exited. Settle its group
     // promptly; close still drains buffered logs in the ordinary path.
-    void (async()=>{await identityReady;if(r.pid&&r.identity&&await groupAlive(r.pid))await terminate(r.pid,r.identity);})().catch(e=>{launchError='Failed to settle child group: '+String(e);});
+    if(c.ownedOnly)r.exitTicks=String(windowsTicks(Date.now()));
+    void (async()=>{await identityReady;if(c.ownedOnly&&await refreshTree(c,r))this.save(r);if(r.pid&&r.identity&&await alive(c,r))await terminate(c,r);})().catch(e=>{launchError='Failed to settle child group: '+String(e);});
     setTimeout(()=>{if(!finalizing)void finalize(code,signal);},2500).unref();
    });
    child.once('close',(code,signal)=>void finalize(code,signal));
@@ -163,16 +163,23 @@ export class ProcessSupervisor {
  }
  async stopAll(reason:string){return Promise.all([...this.active.values()].map(x=>x.stop(reason)));}
  async stop(attemptId:string,reason:string){const a=this.active.get(attemptId);if(!a)throw Error('No active supervised process');return a.stop(reason);}
- /** Restart: only terminate a survivor with matching persisted Linux start/boot identity. */
+ /** Restart: only terminate a survivor proven by persisted platform identity (leader identity on POSIX, creation-time tree on Windows). */
  async reconcile():Promise<ProcessResult[]>{
   const result:ProcessResult[]=[];
   for(const r of this.list().filter(x=>x.state!=='EXITED'&&!this.active.has(x.attemptId))){
    let settled=false,reason='Cannot prove launch/ownership after restart';
    try{
-    if(r.pid&&process.platform==='linux'){
-     const current=await identity(r.pid);
-     if(r.identity&&current===r.identity){settled=await terminate(r.pid,r.identity);reason=settled?'Recovered and stopped orphaned process':'Orphaned process would not terminate';}
-     else if(!(await groupAlive(r.pid))){settled=true;reason='Recorded process group no longer exists';}
+    const c=await control();
+    if(r.pid&&c.ownedOnly){
+     // Windows has no group: only the recorded creation-time tree can prove ownership.
+     if(r.tree){
+      if(!(await alive(c,r))){settled=true;reason='Recorded process tree no longer exists';}
+      else{settled=await terminate(c,r);reason=settled?'Recovered and stopped orphaned process tree':'Orphaned process tree would not terminate';}
+     }
+    }else if(r.pid){
+     const current=await c.identity(r.pid);
+     if(r.identity&&current===r.identity){settled=await terminate(c,r);reason=settled?'Recovered and stopped orphaned process':'Orphaned process would not terminate';}
+     else if(!(await alive(c,r))){settled=true;reason='Recorded process group no longer exists';}
      else if(current&&r.identity&&current!==r.identity){settled=true;reason='Recorded process identity no longer exists; reused PID was not signaled';}
     }
    }catch(e){reason='Recovery could not establish process ownership: '+String(e);}

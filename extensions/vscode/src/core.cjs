@@ -2,16 +2,28 @@ const {execFile}=require('node:child_process');
 const {promisify}=require('node:util');
 const {mkdtemp,writeFile,rm}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
-const {join}=require('node:path');
+const {join,dirname}=require('node:path');
+const {existsSync}=require('node:fs');
 const exec=promisify(execFile);
+
+/** Windows cannot spawn the npm `factory` shim without a shell: run its dist/cli/main.js with Node instead. */
+function resolveCli(cli,nodePath){
+ if(process.platform!=='win32'||/\.(?:m?js|cjs)$/i.test(cli))return {cli,nodePath};
+ const dirs=cli.includes('\\')||cli.includes('/')?[dirname(cli)]:(process.env.PATH||process.env.Path||'').split(';').filter(Boolean);
+ for(const dir of dirs){
+  const entry=join(dir,'node_modules','ai-software-factory','dist','cli','main.js');
+  if(existsSync(join(dir,/\.cmd$/i.test(cli)?cli:cli+'.cmd'))||existsSync(join(dir,cli)))if(existsSync(entry))return {cli:entry,nodePath};
+ }
+ return {cli,nodePath};
+}
 
 class Client {
  constructor(settings){this.settings=settings;}
  async call(command,input){
   const cfg=this.settings();
-  const cli=cfg.cliPath||'factory';
+  const {cli,nodePath}=resolveCli(cfg.cliPath||'factory',cfg.nodePath);
   const js=/\.(?:m?js|cjs)$/i.test(cli);
-  const file=js?(cfg.nodePath||'node'):cli;
+  const file=js?(nodePath||'node'):cli;
   const args=js?[cli]:[];
   if(cfg.dataHome)args.push('--data-home',cfg.dataHome);
   let folder;
@@ -62,4 +74,4 @@ function duration(from,to){
 }
 const reasons=x=>(x??[]).map(r=>esc(r.code.replaceAll('_',' ')+(r.detail?' — '+r.detail:''))).join('<br>')||'—';
 const tag=s=>'<span class="tag">'+esc(s??'Unknown')+'</span>';
-module.exports={Client,esc,attr,data,json,button,command,table,section,details,form,field,select,checkbox,duration,reasons,tag};
+module.exports={resolveCli,Client,esc,attr,data,json,button,command,table,section,details,form,field,select,checkbox,duration,reasons,tag};

@@ -1,6 +1,6 @@
 # Platform support plan
 
-**Status:** Proposed; implementation awaits owner approval. Linux, Windows 11 and macOS are targeted host platforms. Worker containers remain Linux containers. The current architecture is not extended: no generic platform framework, native helper, new sandbox, Compose stack or additional security architecture.
+**Status:** Approved for implementation (PLT-01 → PLT-02 → PLT-03). Linux, Windows 11 and macOS are targeted host platforms. Worker containers remain Linux containers. The current architecture is not extended: no generic platform framework, native helper, new sandbox, Compose stack or additional security architecture. A remote Docker daemon is out of scope; the daemon must be local to the host that owns the project paths.
 
 ## 1. Targeted versus verified platforms
 
@@ -32,8 +32,10 @@ A result on one platform is never assumed for another. `ImplementationStatus.md`
 Prefer a real capability check to an OS name. Put OS-specific behavior only in the modules that need it; Linux behavior is preserved.
 
 - **Process control capability:** replace the static guard with a check that the platform's mechanism is usable (listed below). If it is not, report an actionable BLOCKED reason.
-- **Docker capability:** accept any reachable local daemon that reports Linux containers; do not match OS names, `unix://` or "Docker Desktop". The connection is whatever the Docker CLI context provides.
-- **Container-to-host route:** chosen by a real connectivity check, not by OS. Candidates in order: host network with `127.0.0.1` (current Linux behavior), then default bridge with `host.docker.internal`. A one-off container from the configured worker image requests the engine's existing `/mcp` URL; any HTTP response proves the route. The first working candidate is used and recorded; if none works, the worker is blocked with that reason. No new endpoint.
+- **Docker capability:** accept any reachable **local** daemon that reports Linux containers; do not match OS names or "Docker Desktop". Local means a Unix socket or a Windows named pipe from the Docker CLI context; `tcp://`, `ssh://` and other remote endpoints are refused with a reason.
+- **Container-to-host route:** chosen by a real connectivity check, not by OS. Candidates in order: host network with `127.0.0.1` (current Linux behavior), then default bridge with `host.docker.internal`. A one-off container from the configured worker image sends an unauthenticated POST to the engine's existing `/mcp` URL; the route is accepted only if the answer is the Factory MCP rejection (HTTP 401 with the Factory JSON-RPC "Invalid or expired attempt credential" error), so an unrelated listener or a proxy error page is not accepted. The first working candidate is used; if none works, the worker is blocked with that reason. No new endpoint.
+- **Capability caching:** the daemon, image and route result is computed by the existing probe (runtime start, image setting change, explicit `session workerProbe`), stored in the probe result and reused by every worker start. It is not repeated per worker.
+- **Process identity records:** the PID and process creation identity needed for Windows recovery, plus a descendant snapshot, are stored in the existing process execution record (`identity`, `tree`); there is no separate monitor. The snapshot is refreshed by a single low-frequency timer per supervised process on Windows only and when the leader exits. Recovery is verified in the real interruption/restart scenario.
 - **UID/GID:** `--user` is passed only when the host has `getuid` and the daemon is a native Linux engine. Desktop daemons (VM file sharing) omit it. Verified by the spike in PLT-02.
 
 ## 4. Tasks
@@ -45,7 +47,7 @@ Prefer a real capability check to an OS name. Put OS-specific behavior only in t
   - Restart recovery uses the persisted identity per platform: a match is terminated, a mismatch means the PID was reused and nothing is signalled.
 - **Executable resolution:** Claude Code and `factory` resolve through the platform's lookup (`where.exe` / `PATH`); on Windows fall back to the package's real `bin\claude.exe` beside the npm shim; an explicit absolute path remains supported. The extension resolves the Windows `factory` shim to `dist\cli\main.js` and runs it with Node (existing `.js` branch).
 - **Environment:** compare variable names case-insensitively on Windows; add the Windows variables from finding 3 and the macOS equivalents the Claude CLI needs (verified on a Mac if available).
-- **Credentials:** project service credential references resolve through the host's mechanism: `environment` everywhere, `secret-tool` on Linux (existing), macOS Keychain (`security find-generic-password -w`). Windows Credential Manager has no stock command that reads a secret; it is a decision (section 6). Claude Code authentication (provider login or token) and project service credentials stay separate responsibilities; neither is persisted or printed.
+- **Credentials:** project service credential references keep the existing structure (`mechanism`, `reference`, `configKey`) and resolve through the host's mechanism: `environment` everywhere (the only Windows mechanism for now; no Credential Manager module or dependency), `secret-tool` on Linux (existing), `keychain` on macOS (`security find-generic-password -w`, reference `service=<name>` or `account=<name>`). Worker Claude authentication uses the existing `CLAUDE_CODE_OAUTH_TOKEN` environment mechanism; the value is obtained from the owner when needed and is never reported or written to the repository. Claude Code authentication (provider login or token) and project service credentials stay separate responsibilities; neither is persisted or printed.
 - **Real acceptance (Windows):** a real Claude Code host session (Planning and Coordinator profiles) starts and makes a real Task MCP call; logs and result are observed; a redirected read-only conversation continues; operator interruption and deadline terminate the real process tree including a grandchild; recovery after a runtime restart works.
 - **Tests:** the three existing process tests run on every platform they apply to; add one grandchild check to the deadline test. A test that cannot run on a platform is reported SKIP, never PASS. No other edge-case tests.
 
@@ -76,8 +78,8 @@ Prefer a real capability check to an OS name. Put OS-specific behavior only in t
 2. **Incorrect statements:** remove "Docker worker execution verified on Linux only" and the "no Linux blockers" claim from `ImplementationStatus.md` (PLT-03; finding 10). Docker worker execution is claimed only with real-run evidence.
 3. **Git test helper:** the `-c safe.bareRepository=all` fix applies only to the test fixture and is not evidence of Engine Git delivery. `ImplementationStatus.md` T07 states this separately; real Engine Git delivery (reviewer-approved explicit-path commit, push where configured) is verified in PLT-03 on the test project.
 
-## 6. Owner decisions required
+## 6. Decisions in effect
 
-1. **Worker Claude credential:** set a user environment variable `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or an API key, then restart the runtime. Required before PLT-02. Not required for PLT-01 (host sessions use the existing `claude auth` login).
-2. **Windows Credential Manager:** no built-in command reads a secret. Options: (a) `environment` mechanism on Windows now, Credential Manager later; (b) a PowerShell lookup using the Microsoft SecretManagement module, which must be installed on the host. Recommendation: (a); the design names Credential Manager only as an example mechanism.
-3. **`TaskPlan.md` statements** (line 15 "Windows 11/Docker Desktop is not a mandatory verification target" and line 130 "Windows-specific verification is not required") describe the completed v0.3.0 development run and were not covered by the documentation authority given. Proposal: leave them as the historical plan and let `ImplementationStatus.md` and this plan carry the current platform scope.
+1. **Worker Claude authentication:** the existing `CLAUDE_CODE_OAUTH_TOKEN` environment mechanism. The owner supplies the token when PLT-02 needs it (a user environment variable, then a runtime restart). Not needed for PLT-01: host sessions use the existing `claude auth` login.
+2. **Windows project credentials:** the `environment` reference mechanism only. No Credential Manager module or dependency.
+3. **Remote Docker daemons:** out of scope.

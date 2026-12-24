@@ -30,7 +30,7 @@ async function serviceEditor(ctx,config){
  const checkForm=form({action:'checkCredentials'},select('Environment','environment',envs,selected),'Check credential references');
  const row=s=>editable({action:'saveService',id:s.id},field('Service ID','id',s.id,{readonly:!!s.id})+field('Name','name',s.name)+
   select('Environment','environment',modes,s.environment)+field('Prepared endpoint','endpoint',s.endpoint),'Save service');
- const credentialForm=(s,c)=>editable({action:'saveCredential',serviceId:s.id,key:c.configKey},select('Credential mechanism','mechanism',choices(['environment','secret-tool',...(!['environment','secret-tool'].includes(c.mechanism)?[c.mechanism]:[])]),c.mechanism)+field('Reference name (not the value)','reference',c.reference)+field('Consumer configuration key','configKey',c.configKey),'Save reference');
+ const credentialForm=(s,c)=>editable({action:'saveCredential',serviceId:s.id,key:c.configKey},select('Credential mechanism','mechanism',choices(['environment','secret-tool','keychain',...(!['environment','secret-tool','keychain'].includes(c.mechanism)?[c.mechanism]:[])]),c.mechanism)+field('Reference name (not the value)','reference',c.reference)+field('Consumer configuration key','configKey',c.configKey),'Save reference');
  const services=config.services.map(s=>{
   const creds=s.credentials.map(c=>{
    const d=diagnostics.find(d=>d.serviceId===s.id&&d.configKey===c.configKey&&d.reference===c.reference&&d.mechanism===c.mechanism);

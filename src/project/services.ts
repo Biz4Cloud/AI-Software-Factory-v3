@@ -74,6 +74,18 @@ export class PreparedServices {
         return value?{value}:{reason:'Secret Service returned no value for the configured reference'};
       }catch{return {reason:'Secret Service lookup unavailable; check configured reference and host credential manager'};}
     }
+    // macOS Keychain: reference is service=<name> or account=<name> of an existing generic password.
+    if(ref.mechanism==='keychain'){
+      if(process.platform!=='darwin')return {reason:'Keychain credential lookup is unavailable on this host'};
+      const eq=ref.reference.indexOf('=');
+      const kind=ref.reference.slice(0,eq),name=ref.reference.slice(eq+1);
+      if(eq<=0||!name||!['service','account'].includes(kind))return {reason:'Keychain reference must be service=<name> or account=<name>'};
+      try{
+        const result=await exec('/usr/bin/security',['find-generic-password',kind==='service'?'-s':'-a',name,'-w'],{encoding:'utf8',timeout:5000,maxBuffer:64*1024,env:credentialEnvironment()});
+        const value=result.stdout.replace(/\r?\n$/,'');
+        return value?{value}:{reason:'Keychain returned no value for the configured reference'};
+      }catch{return {reason:'Keychain lookup unavailable; check configured reference and host credential manager'};}
+    }
     return {reason:'Credential mechanism is not supported on this host'};
   }
   async resolveEnvironment(services:readonly ServiceConfig[],environment:ServiceEnvironment,productionAuthorized=false):Promise<ServiceEnvironmentResult>{
