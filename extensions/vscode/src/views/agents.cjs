@@ -35,7 +35,7 @@ async function render(ctx){
     '<h3>Available logs (latest bounded output)</h3><pre>'+esc(logs.map(l=>l.at+' '+l.stream+' '+l.line).join('\n')||'No captured output')+'</pre>'+
     button('Copy diagnostics',{action:'copyDiagnostics',id:selected.id}));
  }
- if(scheduler.issues.length)html+=section('Coordinator issues',scheduler.issues.map(i=>details(i.category+' · '+i.status,'<p>'+esc(i.description)+'</p><p>'+esc(i.reason||'')+'</p>'+(i.status==='BLOCKED'?form({action:'retryIssue',id:i.id},field('Reason','reason'),'Retry issue'):'')+json(i))).join(''));
+ if(scheduler.issues.length)html+=section('Coordinator issues',scheduler.issues.map(i=>details(i.category+' · '+i.status,'<p>'+esc(i.description)+'</p><p>'+esc(i.reason||'')+'</p>'+(i.status==='BLOCKED'?form({action:'retryIssue',id:i.id},field('Reason','reason'),'Retry issue'):'')+json(i),i.id)).join(''));
  return html;
 }
 async function handle(ctx,m){

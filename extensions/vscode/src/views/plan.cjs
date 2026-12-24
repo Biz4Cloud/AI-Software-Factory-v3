@@ -11,7 +11,7 @@ async function render(ctx){
   (plan.source?.source?details('View imported source','<pre>'+esc(plan.source.source)+'</pre>'):'')+
   '<div class="actions">'+(w.status==='DRAFT'?command('Prepare with Planning','plan.prepare',{id:w.id}):'')+(w.status==='APPROVED'?command('Start approved work','plan.start',{id:w.id}):'')+(w.status==='ACTIVE'?command('Pause workflow','plan.pause',{id:w.id}):'')+(w.status==='PAUSED'?command('Resume workflow','plan.resume',{id:w.id}):'')+'</div>');
  if(plan.planningAttempts.length)html+=section('Planning sessions',table(['Profile','Status','Elapsed','Reason'],plan.planningAttempts.map(a=>[esc(a.profileId),tag(a.status),duration(a.startedAt,a.endedAt),esc(a.reason||'—')])));
- if(plan.proposals.length)html+=section('Planning proposals',plan.proposals.map(r=>details(r.content.reason||'Proposed definitions',json(r.content.proposal)+(w.status==='DRAFT'?command('Apply new draft definitions','plan.apply',{id:w.id,proposalId:r.id}):''))).join(''));
+ if(plan.proposals.length)html+=section('Planning proposals',plan.proposals.map(r=>details(r.content.reason||'Proposed definitions',json(r.content.proposal)+(w.status==='DRAFT'?command('Apply new draft definitions','plan.apply',{id:w.id,proposalId:r.id}):''),r.id)).join(''));
  if(plan.decisions.some(d=>d.status==='PENDING'))html+=section('Unresolved decisions',plan.decisions.filter(d=>d.status==='PENDING').map(d=>'<p>'+esc(d.question)+'</p>').join('')+button('Open decisions',{action:'navigate',view:'decisions'}));
  const rows=[];
  for(const phase of [...plan.phases,{id:undefined,title:'Unassigned phase'}]){

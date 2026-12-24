@@ -18,7 +18,7 @@ async function repoEditor(ctx,config){
   field('Git branch','branch',r.git.branch)+field('Approved remote','remote',r.git.remote)+
   checkbox('Push after approved commit','autoPush',r.git.autoPush)+checkbox('Push triggers production release','pushTriggersProduction',r.git.pushTriggersProduction),'Save repository');
  return section('Project',editable({action:'saveProjectName'},field('Project name','name',config.name)))+
-  section('Repositories',config.repositories.map(r=>details(r.id+' · '+r.kind,row(r)+pick('Remove repository','removeRepository',r.id))).join('')+
+  section('Repositories',config.repositories.map(r=>details(r.id+' · '+r.kind,row(r)+pick('Remove repository','removeRepository',r.id),r.id)).join('')+
   details('Add repository',row({id:'',path:'',kind:'project',baseline:'',git:{branch:'',remote:'',autoPush:false}}))+
   '<p class="muted">Reference repositories are read-only. Use the existing branch and an approved source baseline; Factory does not provision repositories.</p>');
 }
@@ -34,13 +34,13 @@ async function serviceEditor(ctx,config){
  const services=config.services.map(s=>{
   const creds=s.credentials.map(c=>{
    const d=diagnostics.find(d=>d.serviceId===s.id&&d.configKey===c.configKey&&d.reference===c.reference&&d.mechanism===c.mechanism);
-   return details(c.configKey+' · '+diagnostic(d),credentialForm(s,c)+button('Remove reference',{action:'removeCredential',serviceId:s.id,key:c.configKey},{secondary:true}));
+   return details(c.configKey+' · '+diagnostic(d),credentialForm(s,c)+button('Remove reference',{action:'removeCredential',serviceId:s.id,key:c.configKey},{secondary:true}),c.configKey);
   }).join('');
   const connectivity=ctx.state.serviceConnectivity?.[s.id];
   return details(s.name+' · '+s.environment,row(s)+
     '<h3>Credential references</h3>'+creds+details('Add reference',credentialForm(s,{mechanism:'environment',reference:'',configKey:''}))+
     '<div class="actions">'+button('Check host connectivity',{action:'checkConnectivity',id:s.id},{secondary:true})+pick('Remove service','removeService',s.id)+'</div>'+
-    (connectivity?'<p>'+tag(connectivity.status)+' '+esc(connectivity.reason||connectivity.checkedAt)+'</p>':''));
+    (connectivity?'<p>'+tag(connectivity.status)+' '+esc(connectivity.reason||connectivity.checkedAt)+'</p>':''),s.id);
  }).join('');
  return section('Prepared services',checkForm+
  '<p class="muted">Store actual values in the configured host credential manager. Production values are not available to ordinary sessions. Connectivity is a host TCP check, not a service installation or test of service internals.</p>'+

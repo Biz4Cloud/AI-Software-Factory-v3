@@ -61,7 +61,8 @@ const button=(label,message,{disabled=false,secondary=false}={})=>'<button type=
 const command=(label,operation,input,opts)=>button(label,{action:'command',command:operation,input},opts);
 const table=(headers,rows)=>'<div class="table-wrap"><table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 const section=(title,body)=>'<section><h2>'+esc(title)+'</h2>'+body+'</section>';
-const details=(title,body)=>'<details><summary>'+esc(title)+'</summary>'+body+'</details>';
+/** The key identifies the section across refreshes; supply one when the title contains changing state. */
+const details=(title,body,key=title)=>'<details data-key="'+attr(key)+'"><summary>'+esc(title)+'</summary>'+body+'</details>';
 const form=(message,body,label='Save')=>'<form data-message="'+data(message)+'">'+body+'<div class="actions"><button type="submit">'+esc(label)+'</button></div></form>';
 const field=(label,name,value='',{multiline=false,kind='text',readonly=false,placeholder=''}={})=>'<label><span>'+esc(label)+'</span>'+(multiline?'<textarea name="'+attr(name)+'" data-kind="'+attr(kind)+'" '+(readonly?'readonly':'')+' placeholder="'+attr(placeholder)+'">'+esc(value)+'</textarea>':'<input name="'+attr(name)+'" data-kind="'+attr(kind)+'" value="'+attr(value)+'" '+(readonly?'readonly':'')+' placeholder="'+attr(placeholder)+'">')+'</label>';
 const select=(label,name,values,value)=>'<label><span>'+esc(label)+'</span><select name="'+attr(name)+'">'+values.map(v=>'<option value="'+attr(v.value)+'" '+(v.value===value?'selected':'')+'>'+esc(v.label)+'</option>').join('')+'</select></label>';

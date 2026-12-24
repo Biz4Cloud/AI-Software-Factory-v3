@@ -47,7 +47,7 @@ async function render(ctx){
  if(kids.length)html+=section('Subtasks',table(['Task','State','Elapsed'],kids.map(c=>[button(c.id+' · '+c.title,{action:'navigate',view:'task',taskId:c.id}),tag(c.status),duration(c.startedAt,c.completedAt)])));
  html+=section('Activity',attempts.length?table(['Attempt','Profile / role','Status','Elapsed','Reason'],attempts.map(a=>[button(a.id,{action:'navigate',view:'agents',attemptId:a.id},{secondary:true}),esc(a.profileId+' · '+a.kind),esc(a.status),duration(a.startedAt,a.endedAt),esc(a.reason||'—')])):'No attempts yet');
  if(reports.length)html+=section('Progress and comments',reports.map(r=>details(r.action+' · '+r.createdAt,json(r.content))).join(''));
- if(issues.length)html+=section('Issues',issues.map(i=>details(i.category+' · '+i.status,json(i))).join(''));
+ if(issues.length)html+=section('Issues',issues.map(i=>details(i.category+' · '+i.status,json(i),i.id)).join(''));
  if(decisions.length)html+=section('Decisions',decisions.map(d=>'<p>'+esc(d.question)+' — '+esc(d.status)+'</p>').join('')+button('Open decisions',{action:'navigate',view:'decisions'}));
  const current=submissions.find(s=>s.id===t.submissionId);
  const matching=checks.filter(c=>c.submissionId===current?.id);
