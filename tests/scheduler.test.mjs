@@ -58,6 +58,9 @@ test('actual SDK client calls localhost Task MCP and records scoped progress; ex
   const result=await client.callTool({name:'report_progress',arguments:{message:'Recorded focused evidence'}});
   assert(!result.isError);assert.equal(s.reports(a.id)[0].content.message,'Recorded focused evidence');
   const denied=await client.callTool({name:'task.accept',arguments:{id:'a'}});assert(denied.isError);
+  const badCheck=await client.callTool({name:'submit_candidate',arguments:{outcome:'Done',checks:[{command:'npm test',result:'FAIL'}]}});
+  assert(badCheck.isError);assert.match(badCheck.content[0].text,/criterionId/);
+  assert(!s.reports(a.id).some(r=>r.action==='submit'));
   assert.equal(d.get('task','a').status,'IN_PROGRESS');
   s.settle(a.id,'CANCELLED','fixture settled');
   const response=await fetch(url,{method:'POST',headers:{authorization:'Bearer '+token},body:'{}'});

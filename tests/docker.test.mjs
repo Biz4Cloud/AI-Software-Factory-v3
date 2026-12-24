@@ -6,7 +6,7 @@ import {ProjectConfigStore} from '../dist/project/config.js';
 import {Scheduler} from '../dist/engine/scheduler.js';
 import {TaskMcp} from '../dist/mcp/task.js';
 import {ProcessSupervisor} from '../dist/runtime/process.js';
-import {DockerWorkerRunner,workerLayout,assistanceYields} from '../dist/runtime/docker.js';
+import {DockerWorkerRunner,workerLayout,assistanceYields,isLocalEndpoint,routeCandidates,isFactoryMcpRejection} from '../dist/runtime/docker.js';
 
 test('worker layout maps multiple repositories, references never writable and nonwriting contexts read-only',()=>{
  const config={repositories:[{id:'main',path:'/project/main',kind:'project',baseline:'a'},{id:'template',path:'/references/template',kind:'reference',baseline:'b'}]};
@@ -17,7 +17,7 @@ test('no Docker executable produces genuine unavailable capability without creat
  const db=new DatabaseSync(':memory:');try{
   const domain=new Domain(db),project=new ProjectConfigStore(db),scheduler=new Scheduler(domain,project);
   const runner=new DockerWorkerRunner(new ProcessSupervisor(db),project,new TaskMcp(scheduler),{dataHome:process.cwd(),mcpUrl:'http://127.0.0.1/mcp',executable:'/nonexistent/factory-docker'});
-  const capability=await runner.probe();assert.equal(capability.available,false);assert.match(capability.reason,/not found|host networking|Linux/);
+  const capability=await runner.probe();assert.equal(capability.available,false);assert.match(capability.reason,/not found/);
   assert.deepEqual(runner.list(),[]);assert.equal(runner.owns('absent'),false);
  }finally{db.close();}
 });
@@ -59,4 +59,13 @@ test('settled owner-decision continuation releases capacity and resumes after an
   const [resumed]=s.schedule();assert.equal(resumed.taskId,'task');assert.equal(resumed.details.resumeAttemptId,a.id);
   assert.equal(s.intent(resumed).continuation.prior.completed,'Investigated');assert.equal(s.schedule().length,0);
  }finally{db.close();}
+});
+test('only a local daemon endpoint and the Factory MCP rejection select a worker route',()=>{
+ assert(isLocalEndpoint('unix:///var/run/docker.sock'));assert(isLocalEndpoint('npipe:////./pipe/dockerDesktopLinuxEngine'));
+ for(const remote of ['tcp://10.0.0.5:2375','ssh://user@host'])assert(!isLocalEndpoint(remote));
+ const [host,bridge]=routeCandidates('http://127.0.0.1:4100/mcp');
+ assert.deepEqual([host.route,host.url,host.network],['host-network','http://127.0.0.1:4100/mcp',['--network','host']]);
+ assert.deepEqual([bridge.route,bridge.url],['bridge','http://host.docker.internal:4100/mcp']);
+ assert(isFactoryMcpRejection(401,'{"error":{"message":"Invalid or expired attempt credential"}}'));
+ assert(!isFactoryMcpRejection(401,'proxy login required'));assert(!isFactoryMcpRejection(200,'Invalid or expired attempt credential'));
 });
