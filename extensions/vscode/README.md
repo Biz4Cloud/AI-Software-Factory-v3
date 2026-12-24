@@ -4,7 +4,7 @@ Local operator UI for a prepared single-project Factory engine. It uses the engi
 
 ## Install and first use
 
-Follow the installation guide in the engine repository: `docs/InstallationGuide.html` (English) or `docs/InstallationGuide.tr.html` (Turkish). It covers the engine, the worker image, the Claude token, this extension and a first small job.
+Follow the installation guide in the engine repository: `docs/InstallationGuide.md` (English) or `docs/InstallationGuide.tr.md` (Turkish). It covers the engine, the worker image, the Claude token, this extension and a first small job.
 
 - `factory.dataHome` must name the same data home the runtime was started with.
 - `factory.cliPath` only needs a value when `factory` is not on your `PATH`.

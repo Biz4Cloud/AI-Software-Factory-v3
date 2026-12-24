@@ -8,7 +8,7 @@ The project begins with a clean implementation and has no legacy migration or ba
 
 ## Install
 
-Follow the installation guide, with screenshots: [English](docs/InstallationGuide.html) or [Turkish](docs/InstallationGuide.tr.html). GitHub shows HTML files as source, so open the file in a browser from your local copy.
+Follow the installation guide, with screenshots: [English](docs/InstallationGuide.md) or [Turkish](docs/InstallationGuide.tr.md).
 
 ## Product definition
 

@@ -34,10 +34,9 @@ repository. No human developer edits the same project during active work.
 
 ## Install
 
-The [installation guide](InstallationGuide.html) ([Turkish](InstallationGuide.tr.html)) has every
+The [installation guide](InstallationGuide.md) ([Turkish](InstallationGuide.tr.md)) has every
 step with screenshots: engine, worker image, Claude token, VS Code extension,
-first repository, first small job, common problems, update and removal. Open it
-in a browser.
+first repository, first small job, common problems, update and removal.
 
 A distribution consists of the engine npm tarball (including the worker
 Dockerfile and [build instructions](../worker/README.md)) and the VSIX. The

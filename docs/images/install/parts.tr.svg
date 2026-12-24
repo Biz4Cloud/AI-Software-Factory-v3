@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" color="#eceef6" font-family="Segoe UI,system-ui,sans-serif" viewBox="0 0 960 330" role="img" aria-label="VS Code eklentisi Factory runtime’a istek gönderir, runtime worker konteynerlerini başlatır. Worker’lar Claude’u kullanır ve deponuzdaki dosyaları değiştirir; runtime denetlenen sonucu commit eder." fill="currentColor">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="currentColor"/></marker></defs>
+<rect width="960" height="330" rx="16" fill="#14151c"/>
+<rect x="1" y="1" width="776" height="328" rx="16" fill="none" stroke="#6d7390" stroke-dasharray="5 5"/><text x="20" y="28" font-size="13" fill="#a9aec4">Bilgisayarınız</text>
+<rect x="24" y="58" width="166" height="72" rx="12" fill="#16305c" stroke="#8fbcff"/><text x="107.0" y="89" text-anchor="middle" font-size="15" font-weight="600">VS Code eklentisi</text><text x="107.0" y="110" text-anchor="middle" font-size="12.5" fill="#a9aec4">gördüğünüz ekranlar</text>
+<rect x="302" y="58" width="176" height="72" rx="12" fill="#16305c" stroke="#8fbcff"/><text x="390.0" y="89" text-anchor="middle" font-size="15" font-weight="600">Factory runtime</text><text x="390.0" y="110" text-anchor="middle" font-size="12.5" fill="#a9aec4">planlar, başlatır, kaydeder</text>
+<rect x="576" y="58" width="180" height="72" rx="12" fill="#16305c" stroke="#8fbcff"/><text x="666.0" y="89" text-anchor="middle" font-size="15" font-weight="600">Worker konteyneri</text><text x="666.0" y="110" text-anchor="middle" font-size="12.5" fill="#a9aec4">Docker içinde Claude Code</text>
+<rect x="302" y="232" width="176" height="72" rx="12" fill="#1e202b" stroke="#6d7390"/><text x="390.0" y="263" text-anchor="middle" font-size="15" font-weight="600">Veri klasörü</text><text x="390.0" y="284" text-anchor="middle" font-size="12.5" fill="#a9aec4">durum, loglar, önbellek</text>
+<rect x="576" y="232" width="180" height="72" rx="12" fill="#1e202b" stroke="#6d7390"/><text x="666.0" y="263" text-anchor="middle" font-size="15" font-weight="600">Deponuz</text><text x="666.0" y="284" text-anchor="middle" font-size="12.5" fill="#a9aec4">yerel bir Git klasörü</text>
+<rect x="830" y="58" width="122" height="72" rx="12" fill="#1e202b" stroke="#6d7390"/><text x="891.0" y="89" text-anchor="middle" font-size="15" font-weight="600">Claude</text><text x="891.0" y="110" text-anchor="middle" font-size="12.5" fill="#a9aec4">çevrimiçi hizmet</text>
+
+<polyline points="190,94 300,94" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/><text x="246" y="84" text-anchor="middle" font-size="12.5">sorar, ister</text>
+<polyline points="478,94 574,94" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/><text x="526" y="84" text-anchor="middle" font-size="12.5">başlatır</text>
+<polyline points="756,94 828,94" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/><text x="804" y="84" text-anchor="middle" font-size="12.5">token</text>
+
+<polyline points="350,130 350,230" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/><text x="340" y="185" text-anchor="end" font-size="12.5">durumunu saklar</text>
+<polyline points="666,130 666,230" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/><text x="676" y="185" text-anchor="start" font-size="12.5">kodu yazar</text>
+<polyline points="440,130 440,205 530,205 530,268 574,268" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/><text x="485" y="197" text-anchor="middle" font-size="12.5">commit eder</text>
+
+</svg>
