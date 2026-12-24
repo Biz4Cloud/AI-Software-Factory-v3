@@ -10,13 +10,17 @@ import {Reservations,normalizePath} from '../engine/reservations.js';
 const exec=promisify(execFile);
 const now=()=>new Date().toISOString();
 const literal='--literal-pathspecs';
+const maxDiff=256*1024;
 const digest=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 type StatusEntry={path:string;status:string};
 type Entry={path:string;before:string|null;after:string|null};
 interface RepoObservation{repoId:string;head:string;branch:string;status:StatusEntry[];}
 export interface AttemptObservation{attemptId:string;taskId:string;parentId:string;before?:RepoObservation[];after?:RepoObservation[];outsideChanges?:{repoId:string;path:string}[];at:string;}
 interface Baseline{taskId:string;repos:{repoId:string;baseline:string;head:string}[];}
-export interface CandidateRepo{repoId:string;baseline:string;head:string;branch:string;entries:Entry[];}
+/** tree holds exactly the submitted change on top of head; records made before it was stored do not have it. */
+export interface CandidateRepo{repoId:string;baseline:string;head:string;branch:string;tree?:string;entries:Entry[];}
+export interface FileChange{path:string;change:'ADDED'|'MODIFIED'|'DELETED';added:number|null;removed:number|null;binary:boolean;}
+export interface SubmittedChanges{taskId:string;submissionId?:string;available:boolean;reason?:string;repositories:{repoId:string;commit?:string;files:FileChange[]}[];}
 export interface Candidate{submissionId:string;taskId:string;status:'READY'|'BLOCKED';digest?:string;repos:CandidateRepo[];dependencySubmissions:{id:string;submissionId?:string}[];reason?:string;at:string;}
 export interface RepoDelivery{repoId:string;status:'PENDING'|'COMMITTED'|'PUSHED'|'BLOCKED'|'NO_CHANGES';headBefore?:string;tree?:string;commit?:string;remote?:string;branch?:string;reason?:string;stage?:'REF'|'INDEX'|'PUSH';}
 export interface DeliveryResult{submissionId:string;taskId:string;candidateDigest:string;commitMessage:string;status:'PENDING'|'RUNNING'|'PASS'|'BLOCKED';repositories:RepoDelivery[];reason?:string;operation?:{repoId:string;stage:string;startedAt:string};at:string;}
@@ -152,7 +156,7 @@ export class GitDelivery {
     const entries=(await this.status(repo)).filter(s=>inScope(s.path,roots));
     if(entries.some(e=>e.status[0]!==' '&&e.status[0]!=='?'))throw Error('Staged changes overlap candidate scope; settle staging before review: '+repo.id);
     const result=await this.tree(repo,head,entries.map(x=>x.path));
-    record.repos.push({repoId:repo.id,baseline:b.baseline,head,branch,entries:result.entries});
+    record.repos.push({repoId:repo.id,baseline:b.baseline,head,branch,tree:result.tree,entries:result.entries});
    }
    record.dependencySubmissions=this.deps(task);
    record.digest=digest({taskId,repos:record.repos.map(({repoId,baseline,branch,entries})=>({repoId,baseline,branch,entries})),prerequisites:record.dependencySubmissions});
@@ -161,6 +165,45 @@ export class GitDelivery {
   finally{this.reservations.release(owner);this.save('git_candidates',submissionId,record);}
   return record;
  }
+ private submitted(taskId:string):{submissionId?:string;repos:{cr:CandidateRepo;from:string;to?:string;commit?:string}[];reason?:string}{
+  const {submissionId}=this.domain.get<Task>('task',taskId);
+  if(!submissionId)return {repos:[],reason:'Nothing has been submitted yet'};
+  const candidate=this.candidate(submissionId);
+  if(!candidate||candidate.status!=='READY')return {submissionId,repos:[],reason:candidate?.reason??'No source change was captured for this submission'};
+  const delivery=this.get<DeliveryResult>('git_deliveries',submissionId);
+  return {submissionId,repos:candidate.repos.map(cr=>{
+   const done=delivery?.repositories.find(r=>r.repoId===cr.repoId),commit=done&&['COMMITTED','PUSHED'].includes(done.status)?done.commit:undefined;
+   return {cr,from:cr.tree?cr.head:done?.headBefore??cr.head,to:cr.tree??done?.tree,commit};
+  })};
+ }
+ /** Owner view of the exact submitted change, from the recorded Git objects and not from the moving working copy. */
+ async changes(taskId:string):Promise<SubmittedChanges>{
+  const s=this.submitted(taskId),base={taskId,submissionId:s.submissionId};
+  if(s.reason)return {...base,available:false,reason:s.reason,repositories:[]};
+  try{
+   const repositories=await Promise.all(s.repos.map(async({cr,from,to,commit})=>{
+    if(!cr.entries.length)return {repoId:cr.repoId,commit,files:[]};
+    if(!to)throw Error('This submission was recorded before line counts were available');
+    const counts=new Map(split0(await this.git(this.config(cr.repoId),['diff-tree','-r','--numstat','-z','--no-renames','--no-ext-diff','--no-textconv',from,to])).map(row=>{
+     const [added,removed]=row.split('\t',2);return [row.slice(added!.length+removed!.length+2),{added:added!,removed:removed!}] as const;}));
+    return {repoId:cr.repoId,commit,files:cr.entries.map((e):FileChange=>{
+     const n=counts.get(e.path),binary=n?.added==='-';
+     return {path:e.path,change:!e.before?'ADDED':!e.after?'DELETED':'MODIFIED',added:n&&!binary?Number(n.added):null,removed:n&&!binary?Number(n.removed):null,binary};
+    })};
+   }));
+   return {...base,available:true,repositories};
+  }catch(e){return {...base,available:false,reason:e instanceof Error?e.message:String(e),repositories:[]};}
+ }
+ /** Unified diff of one submitted file; only files of the submission can be read. */
+ async fileDiff(taskId:string,repoId:string,path:string):Promise<{taskId:string;submissionId?:string;repoId:string;path:string;diff:string;truncated:boolean}>{
+  const s=this.submitted(taskId),found=s.repos.find(r=>r.cr.repoId===repoId&&r.cr.entries.some(e=>e.path===path));
+  if(!found)throw Error(s.reason??'The file is not part of the submitted change');
+  if(!found.to)throw Error('This submission was recorded before its change could be shown');
+  const diff=await this.git(this.config(repoId),['diff-tree','-r','-p','--no-color','--no-renames','--no-ext-diff','--no-textconv',found.from,found.to,'--',path]);
+  return {taskId,submissionId:s.submissionId,repoId,path,diff:diff.slice(0,maxDiff),truncated:diff.length>maxDiff};
+ }
+ /** Commits recorded for a delivered submission. */
+ commits(submissionId:string){return (this.get<DeliveryResult>('git_deliveries',submissionId)?.repositories??[]).flatMap(r=>r.commit&&['COMMITTED','PUSHED'].includes(r.status)?[{repoId:r.repoId,commit:r.commit}]:[]);}
  private async currentEntries(repo:RepositoryConfig,head:string,roots:string[]){
   const source=(await this.status(repo)).filter(e=>inScope(e.path,roots));
   if(source.some(e=>e.status[0]!==' '&&e.status[0]!=='?'))throw Error('Staged changes overlap reviewed paths: '+repo.id);

@@ -131,6 +131,10 @@ attempts before revalidating scope. Stop the runtime using Overview or
 `factory runtime stop --data-home "$FACTORY_HOME"`. Do not delete data home
 or worker caches to recover ordinary failures.
 
+For a compact status read, use `factory overview get`. To inspect a submitted
+change before accepting it, use `factory delivery changes --json '{"taskId":"..."}'`;
+add `repoId` and `path` for the diff of one file.
+
 For automation, use `factory command <operation> --json-file <payload.json>`
 with the same data home. The CLI returns structured JSON and nonzero exit
 status on command errors.

@@ -12,6 +12,7 @@ import { WorkRequests } from '../workflows/request.js';
 import { PlanWorkflow } from '../workflows/plan.js';
 import { Reports } from './report.js';
 import { ExternalIntegration } from './external.js';
+import { overview, type SessionActivity } from './overview.js';
 import { GitDelivery } from '../delivery/git.js';
 import { DockerWorkerRunner, assistanceYields } from '../runtime/docker.js';
 import { VERSION, type RuntimeStatus } from '../contracts/runtime.js';
@@ -78,6 +79,10 @@ export async function serve(home: string): Promise<Engine> {
   const launches=new Set<Promise<unknown>>(), completions=new Set<Promise<unknown>>();
   const yielding=new Set<string>();
   let scheduled=false;
+  const sessionActivity=(id:string):SessionActivity=>{
+    const process=supervisor!.get(id),metadata=(process?.metadata??docker!.get(id)?.metadata) as {profile?:{name?:string;model?:string}}|undefined;
+    return {profileName:metadata?.profile?.name,model:metadata?.profile?.model,lastActivityAt:process?.lastActivityAt};
+  };
   const settle=(r:ProcessResult)=>{
     if(r.settled&&domain!.get<Attempt>('attempt',r.attemptId).status==='RUNNING'){external?.settleAttempt(r.attemptId);const checkpoint=r.outcome==='SUCCEEDED'&&external?.checkpointed(domain!.get<Attempt>('attempt',r.attemptId));scheduler!.settle(r.attemptId,checkpoint?'CANCELLED':r.outcome,checkpoint?'External operation wait':r.reason);for(const [id,reason] of gitFailures)if(reason.includes('conflicting write reservation')&&reason.includes(r.attemptId))gitFailures.delete(id);}
     mcp!.revoke(r.attemptId);
@@ -190,6 +195,14 @@ export async function serve(home: string): Promise<Engine> {
         else if(command.startsWith('report.'))output=reports!.dispatch(command,input);
         else if(command.startsWith('scheduler.'))output=scheduler!.dispatch(command,input);
         else if(command==='delivery.status')output={deliveries:git!.list(),failures:[...gitFailures].map(([submissionId,reason])=>({submissionId,reason}))};
+        else if(command==='delivery.changes'){const p=input as {taskId?:unknown;repoId?:unknown;path?:unknown}|undefined;
+          if(typeof p?.taskId!=='string')throw Error('taskId is required');
+          if(p.path===undefined&&p.repoId===undefined)output=await git!.changes(p.taskId);
+          else if(typeof p.repoId==='string'&&typeof p.path==='string')output=await git!.fileDiff(p.taskId,p.repoId,p.path);
+          else throw Error('Give both repoId and path to read the diff of one file');}
+        else if(command==='overview.get')output={runtime:result(),
+          readiness:{claude:capability?{available:capability.available,reason:capability.reason}:null,worker:dockerCapability?{available:dockerCapability.available,reason:dockerCapability.reason}:null},
+          ...overview(domain,project!,scheduler!,{session:sessionActivity,commits:id=>git!.commits(id)})};
         else if(command==='delivery.retry'&&input&&typeof input==='object'&&'submissionId' in input&&typeof input.submissionId==='string'){gitFailures.delete(input.submissionId);output={requested:true};}
         else if(command==='session.probe'){capability=await runner!.probe();output=capability;}
         else if(command==='session.workerProbe'){dockerCapability=await docker!.probe();output=dockerCapability;}

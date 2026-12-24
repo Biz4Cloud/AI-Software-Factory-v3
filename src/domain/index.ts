@@ -28,8 +28,10 @@ export interface Attempt extends RecordBase {
   workflowId: string; taskId?: string; profileId: string; kind: AttemptKind; status: AttemptStatus;
   requesterAttemptId?: string; submissionId?: string; details?: unknown; startedAt?: string; endedAt?: string; reason?: string;
 }
-interface Decision extends RecordBase {
+export interface Decision extends RecordBase {
   workflowId: string; taskId?: string; phaseId?: string; question: string; options: string[];
+  /** Explanations of individual options, and the option the asking agent recommends; recommendation is its reason. */
+  optionDetails?: { label: string; description: string }[]; recommendedOption?: string;
   recommendation?: string; evidence?: unknown; status: 'PENDING' | 'ANSWERED'; answer?: string; answeredAt?: string;
 }
 type Result = 'PASS' | 'FAIL' | 'BLOCKED' | 'NOT_RUN';
@@ -47,6 +49,21 @@ function texts(value: unknown, name: string, nonempty = false): string[] {
   if (value === undefined && !nonempty) return [];
   if (!Array.isArray(value) || (nonempty && !value.length)) fail('INVALID_INPUT', name + ' must contain strings');
   return [...new Set(value.map(v => text(v, name)))];
+}
+/** An option is a label, or a label with an explanation of its result. */
+function decisionOptions(value: unknown): { options: string[]; optionDetails?: { label: string; description: string }[] } {
+  if (value === undefined) return { options: [] };
+  if (!Array.isArray(value)) fail('INVALID_INPUT', 'options must be a list');
+  const parsed = value.map((v: unknown) => {
+    if (typeof v === 'string') return { label: text(v, 'options') };
+    const o = obj(v);
+    for (const key of Object.keys(o)) if (key !== 'label' && key !== 'description') fail('INVALID_INPUT', 'Unknown option field ' + key + '; use label and description');
+    return { label: text(o.label, 'option label'), description: optional(o.description, 'option description') };
+  });
+  const options = [...new Set(parsed.map(o => o.label))];
+  const optionDetails = parsed.flatMap(o => o.description === undefined ? [] : [{ label: o.label, description: o.description }]);
+  if (new Set(optionDetails.map(o => o.label)).size !== optionDetails.length) fail('INVALID_INPUT', 'Option labels must be unique');
+  return { options, ...(optionDetails.length ? { optionDetails } : {}) };
 }
 function bool(value: unknown, name: string, fallback = false): boolean {
   if (value === undefined) return fallback;
@@ -529,7 +546,9 @@ export class Domain {
         const w=this.get<Workflow>('workflow',text(p.workflowId,'workflowId'));this.mutable(w);
         const taskId=optional(p.taskId,'taskId'),phaseId=optional(p.phaseId,'phaseId');
         if(taskId&&this.get<Task>('task',taskId).workflowId!==w.id||phaseId&&this.get<Phase>('phase',phaseId).workflowId!==w.id)fail('INVALID_SCOPE','Decision subject in another workflow');
-        const d:Decision={...base(p.id),workflowId:w.id,taskId,phaseId,question:text(p.question,'question'),options:texts(p.options,'options'),recommendation:optional(p.recommendation,'recommendation'),evidence:p.evidence,status:'PENDING'};
+        const choices=decisionOptions(p.options),recommendedOption=optional(p.recommendedOption,'recommendedOption');
+        if(recommendedOption!==undefined&&!choices.options.includes(recommendedOption))fail('INVALID_INPUT','recommendedOption must be exactly one of the option labels: '+(choices.options.join(' | ')||'none given'));
+        const d:Decision={...base(p.id),workflowId:w.id,taskId,phaseId,question:text(p.question,'question'),...choices,...(recommendedOption===undefined?{}:{recommendedOption}),recommendation:optional(p.recommendation,'recommendation'),evidence:p.evidence,status:'PENDING'};
         this.put('decision',d,true);this.event(w.id,'decision.created',{decisionId:d.id,taskId});return d;
       }
       case 'decision.answer': {

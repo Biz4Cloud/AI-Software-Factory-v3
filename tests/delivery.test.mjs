@@ -132,3 +132,45 @@ test('an empty reviewed candidate becomes stale when source changes',async t=>{
  assert.equal(result.status,'BLOCKED');assert.match(result.reason,/stale/);
  assert.equal(git(path,'rev-parse','HEAD'),baseline);
 });
+
+test('owner reads line counts and diffs of the exact submission, before and after delivery',async t=>{
+  const f=fixture(t),{path}=f.repositories[0];
+  writeFileSync(join(path,'src','old.txt'),'one\ntwo\n');git(path,'add','.');git(path,'commit','-m','More');f.repositories[0].baseline=git(path,'rev-parse','HEAD');
+  const none=await f.delivery.changes('work');assert.equal(none.available,false);assert.match(none.reason,/Nothing has been submitted/);
+  const a=await f.start();
+  writeFileSync(join(path,'src','app.txt'),'baseline\nsecond\nthird\n');
+  writeFileSync(join(path,'src','new file ş.txt'),'x\n');
+  writeFileSync(join(path,'src','image.bin'),Buffer.from([0,1,2,0,255]));
+  rmSync(join(path,'src','old.txt'));
+  const {submission,approval}=await f.submit(a);
+  const expected=[
+    {path:'src/app.txt',change:'MODIFIED',added:2,removed:0,binary:false},
+    {path:'src/image.bin',change:'ADDED',added:null,removed:null,binary:true},
+    {path:'src/new file ş.txt',change:'ADDED',added:1,removed:0,binary:false},
+    {path:'src/old.txt',change:'DELETED',added:0,removed:2,binary:false}];
+  const head=git(path,'rev-parse','HEAD');
+  const before=await f.delivery.changes('work');
+  assert.equal(before.available,true,before.reason);assert.equal(before.submissionId,submission.id);
+  assert.deepEqual(before.repositories,[{repoId:'repo0',commit:undefined,files:expected}]);
+  const {diff,truncated}=await f.delivery.fileDiff('work','repo0','src/app.txt');
+  assert.match(diff,/^\+second$/m);assert.equal(truncated,false);
+  await assert.rejects(f.delivery.fileDiff('work','repo0','other.txt'),/not part of the submitted change/);
+  await assert.rejects(f.delivery.fileDiff('work','repo0','../secret'),/not part of the submitted change/);
+  // A later edit of the working copy is not part of what was submitted. Reading changes nothing.
+  const content=readFileSync(join(path,'src','app.txt'));
+  writeFileSync(join(path,'src','app.txt'),'edited later\n');
+  assert.deepEqual((await f.delivery.changes('work')).repositories[0].files,expected);
+  writeFileSync(join(path,'src','app.txt'),content);
+  assert.equal(git(path,'rev-parse','HEAD'),head);assert.equal(git(path,'diff','--cached','--name-only'),'');
+  const result=await f.delivery.deliver('work',submission.id,approval);assert.equal(result.status,'PASS',result.reason);
+  const commit=git(path,'rev-parse','HEAD');
+  const after=await f.delivery.changes('work');
+  assert.deepEqual(after.repositories,[{repoId:'repo0',commit,files:expected}]);
+  assert.deepEqual(f.delivery.commits(submission.id),[{repoId:'repo0',commit}]);
+  // Records from before the tree was stored still work once delivered.
+  const row=f.db.prepare('SELECT body FROM git_candidates WHERE id=?').get(submission.id),old=JSON.parse(row.body);delete old.repos[0].tree;
+  f.db.prepare('UPDATE git_candidates SET body=? WHERE id=?').run(JSON.stringify(old),submission.id);
+  assert.deepEqual((await f.delivery.changes('work')).repositories[0].files,expected);
+  f.db.prepare('DELETE FROM git_deliveries').run();
+  const unavailable=await f.delivery.changes('work');assert.equal(unavailable.available,false);assert.match(unavailable.reason,/before line counts/);
+});

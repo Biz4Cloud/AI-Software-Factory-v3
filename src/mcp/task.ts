@@ -13,6 +13,7 @@ const results=['PASS','FAIL','BLOCKED','NOT_RUN'] as const;
 const resultType={type:'string',enum:[...results]} as const;
 const checkItem={type:'object',properties:{criterionId:string,result:resultType,evidence:anything},required:['criterionId','result']} as const;
 const array={type:'array'} as const;
+const optionItem={anyOf:[{type:'string'},{type:'object',properties:{label:{type:'string'},description:{type:'string',description:'What happens with this option, preferably with a short example'}},required:['label'],additionalProperties:false}]} as const;
 function tool(name:string,description:string,properties:Record<string,object>={},required:string[]=[]):Tool{
  return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}};
 }
@@ -24,7 +25,7 @@ const tools:Tool[]=[
  tool('report_progress','Record bounded progress or findings',{message:string,evidence:anything},['message']),
  tool('declare_intent','Extend intended writes/resources within approved scope before conflicting work begins',{writes:array,resources:array}),
  tool('request_assistance','Request an enabled specialist on the same task; no new task',{profileId:string,desiredResult:string,context:anything,writes:array,resources:array},['profileId','desiredResult']),
- tool('request_decision','Ask owner a concrete decision on current subject',{question:string,options:array,recommendation:string,evidence:anything},['question']),
+ tool('request_decision','Ask owner a concrete decision on current subject. Give each option a short label and a description of its result; when you prefer one, set recommendedOption to its exact label and recommendation to the reason',{question:string,options:{type:'array',items:optionItem},recommendedOption:string,recommendation:string,evidence:anything},['question']),
  tool('report_blocker','Record semantic ambiguity, unresolved conflict or decomposition need',{category:string,description:string},['category','description']),
  tool('propose_work','Record a proposed plan, decomposition or amendment, not approval',{proposal:anything,reason:string},['proposal','reason']),
  tool('resolve_issue','Record concrete resolution of your assigned semantic issue',{id:string,resolution:string},['id','resolution']),
@@ -89,7 +90,7 @@ export class TaskMcp{
    }
    case 'declare_intent':return this.scheduler.declareIntent(a,p);
    case 'request_assistance':return this.scheduler.requestAssistance(a,p);
-   case 'request_decision':return d.execute('decision.create',{workflowId:a.workflowId,taskId:a.taskId,question:p.question,options:p.options,recommendation:p.recommendation,evidence:p.evidence});
+   case 'request_decision':return d.execute('decision.create',{workflowId:a.workflowId,taskId:a.taskId,question:p.question,options:p.options,recommendedOption:p.recommendedOption,recommendation:p.recommendation,evidence:p.evidence});
    case 'report_blocker':return this.scheduler.issue(a,p);
    case 'resolve_issue':return this.scheduler.resolveIssue(a,p);
    // An unusable proposal is refused while the agent can still correct it; nothing is applied or approved here.

@@ -178,3 +178,25 @@ test('work requests can investigate and close without artificial tasks; another 
   assert.equal(cmd('conversation.list', { workflowId: 'request' }).length, 2);
   assert.equal(cmd('workflow.resume', { id: 'plan' }).status, 'ACTIVE');
 });
+
+test('decision options carry explanations and one checked recommendation; plain text options still work', t => {
+  const { cmd } = fixture(t);
+  cmd('workflow.create', { id: 'plan', type: 'PLAN', title: 'Plan' });
+  const ask = extra => cmd('decision.create', { workflowId: 'plan', question: 'Which?', ...extra });
+  const plain = ask({ options: ['A', 'B'], recommendation: 'A is simpler' });
+  assert.deepEqual(plain.options, ['A', 'B']); assert(!('optionDetails' in plain)); assert(!('recommendedOption' in plain));
+  const rich = ask({ options: [{ label: 'Plain letters', description: 'Çilek becomes cilek' }, 'Keep'], recommendedOption: 'Plain letters', recommendation: 'Safe in URLs' });
+  assert.deepEqual(rich.options, ['Plain letters', 'Keep']);
+  assert.deepEqual(rich.optionDetails, [{ label: 'Plain letters', description: 'Çilek becomes cilek' }]);
+  assert.equal(rich.recommendedOption, 'Plain letters');
+  assert.deepEqual(ask({}).options, []);
+  for (const [bad, message] of [
+    [{ options: ['A'], recommendedOption: 'Wait' }, /exactly one of the option labels: A/],
+    [{ recommendedOption: 'A' }, /none given/],
+    [{ options: [{ description: 'x' }] }, /option label/],
+    [{ options: [{ label: 'A', example: 'x' }] }, /Unknown option field example/],
+    [{ options: [{ label: 'A', description: 'x' }, { label: 'A', description: 'y' }] }, /unique/],
+    [{ options: 'A' }, /must be a list/],
+  ]) assert.throws(() => ask(bad), message);
+  assert.equal(cmd('decision.answer', { id: rich.id, answer: 'Keep' }).answer, 'Keep');
+});
