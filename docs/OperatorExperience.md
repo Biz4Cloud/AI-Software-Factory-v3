@@ -132,7 +132,7 @@ Show attempt state, started/ended times, profile/model, execution context, last 
 
 ## 7. Project settings and agent profiles
 
-Settings contains project repository paths and approved baselines, current environments/services and credential reference/availability, agent profiles, worker capacity (default 10), session/deadline options, language and delivery/review policy. No multi-project registry, separate service-control panel or infrastructure provisioning steps. Show missing prerequisites and their owner action. Use the existing credential mechanism; show references and presence/diagnostic status, not values. Let the owner manage credentials through the selected mechanism, not a new Factory secret store.
+Settings contains project repository paths and approved baselines, current environments/services and credential reference/availability, agent profiles, worker capacity (default 10), session/deadline options, language and delivery/review policy. A repository is added by choosing its folder; its branch and latest commit are read from Git. Its card says whether the next run can start and offers the one step that corrects it: approve the latest commit when it was not made by Factory, or work on the branch the folder is on. No multi-project registry, separate service-control panel or infrastructure provisioning steps. Show missing prerequisites and their owner action. Use the existing credential mechanism; show references and presence/diagnostic status, not values. Let the owner manage credentials through the selected mechanism, not a new Factory secret store.
 
 ```text
  SETTINGS          [Project] [Services] [Agent Profiles] [Execution]

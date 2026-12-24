@@ -80,7 +80,7 @@
     }
   },
   "scripts": {
-    "check": "node --check src/core.cjs && node --check src/ui/icons.cjs && node --check src/ui/page.js && node --check src/ui/words.cjs && node --check src/ui/log.cjs && node --check src/ui/parts.cjs && node --check src/views/navigation.cjs && node --check src/extension.cjs && node --check src/views/agents.cjs && node --check src/views/decisions.cjs && node --check src/views/overview.cjs && node --check src/views/plan.cjs && node --check src/views/reports.cjs && node --check src/views/requests.cjs && node --check src/views/settings.cjs && node --check src/views/task.cjs",
+    "check": "node --check src/core.cjs && node --check src/git.cjs && node --check src/ui/icons.cjs && node --check src/ui/page.js && node --check src/ui/words.cjs && node --check src/ui/log.cjs && node --check src/ui/parts.cjs && node --check src/views/navigation.cjs && node --check src/extension.cjs && node --check src/views/agents.cjs && node --check src/views/decisions.cjs && node --check src/views/overview.cjs && node --check src/views/plan.cjs && node --check src/views/reports.cjs && node --check src/views/requests.cjs && node --check src/views/settings.cjs && node --check src/views/task.cjs",
     "test": "node --test tests/*.test.cjs"
   },
   "license": "UNLICENSED",

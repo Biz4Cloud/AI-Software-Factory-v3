@@ -135,7 +135,7 @@ window.addEventListener('message',({data:m})=>{
  if(m.type==='body'&&!(m.auto&&dirty)){
   dirty=false;update(m.view,m.body);status(m.text);
   // What was opened from a list further down is brought into sight.
-  if(reveal&&!m.auto){[...main.querySelectorAll('[data-key]')].find(n=>n.dataset.key===reveal)?.scrollIntoView({block:'nearest'});reveal=null;}
+  if(reveal&&!m.auto){[...main.querySelectorAll('[data-key]')].find(n=>n.dataset.key===reveal)?.scrollIntoView({block:'start',behavior:'smooth'});reveal=null;}
  }
 });
 tell({action:'ready'});

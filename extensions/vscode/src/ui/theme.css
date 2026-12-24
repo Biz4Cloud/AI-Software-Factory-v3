@@ -129,6 +129,6 @@ body.vscode-high-contrast .lane svg{border:1px solid var(--vscode-contrastBorder
 .wide.listed>div:first-child{flex:1 1 230px}.wide.listed>div:last-child{flex:999 1 420px}
 .menu{display:flex;flex-direction:column;gap:3px;margin:0 -8px}.menu button.item{display:flex;align-items:center;gap:11px;width:100%;padding:6px 8px;border-radius:10px;color:var(--text);background:transparent}.menu button.item:hover{background:var(--raised)}.menu button.item[aria-current]{background:var(--line)}
 .grid{grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr))}.choice>strong,.choice>span{padding:9px 0}.choice>.tag{padding:3px 10px 3px 8px}.choice>.muted{padding:9px 0}
-section>:last-child{margin-bottom:0}form:not([data-dirty]) .savebar:has(.idle:empty){display:none}
+section>:last-child{margin-bottom:0}.savebar .idle{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}.choice>p{flex:1 1 260px;margin:9px 0}
 body.vscode-high-contrast button.item.item.item[aria-current]{background:var(--ground)}
 body.vscode-high-contrast .chip[aria-pressed=true]{outline:2px solid var(--vscode-contrastActiveBorder,var(--vscode-focusBorder));outline-offset:1px}body.vscode-high-contrast .message>div{border:1px solid var(--vscode-contrastBorder)}body.vscode-high-contrast :is(button.link,td button.press,.dot){border-color:transparent}

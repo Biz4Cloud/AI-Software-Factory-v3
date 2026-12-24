@@ -65,7 +65,7 @@ const settingsData={'project.get':()=>structuredClone(config),'project.templates
 test('settings: every tab shows its values, what is missing, and never a secret value',async()=>{
  const show=(tab,state={},data={})=>page('settings').render(context({...settingsData,...data},{settingsTab:tab,...state}));
  const project=await show('Project',{},{'project.validate':[{subject:'app',code:'BASELINE_REQUIRED',message:'Provide an approved source baseline'},{code:'WORKER_IMAGE_REQUIRED',message:'Configure a prepared worker image'}]});
- for(const text of ['2 things to fix','app: Provide an approved source baseline','Open Execution','D:/app','saveRepository','removeRepository','pushTriggersProduction','Add a repository','saveProjectName'])assert.ok(project.includes(text),text);
+ for(const text of ['2 things to fix','app: Provide an approved source baseline','Open Execution','D:/app','saveRepository','removeRepository','pushTriggersProduction','Add a repository','Not available','moveRepository','saveProjectName'])assert.ok(project.includes(text),text);
  const services=await show('Services',{serviceDiagnostics:[{serviceId:'db',configKey:'DB_PASSWORD',mechanism:'environment',reference:'MY_DB',available:false,reason:'Not set'}],serviceConnectivity:{db:{status:'PASS'}}});
  for(const text of ['Data &lt;b&gt;','DB_PASSWORD','Not set','Reachable','checkConnectivity','removeService','saveCredential','removeCredential','checkCredentials'])assert.ok(services.includes(text),text);
  const profiles=await show('Agent profiles');
@@ -98,4 +98,30 @@ test('a change that affects tasks is applied only after its exact list was shown
  body=await render(ctx);assert.match(body,/Pause Flow/);assert.match(body,/retryMaterial/);
  paused=true;await handle(ctx,{action:'retryMaterial'});await handle(ctx,{action:'applyMaterial',values:{reason:'New tools'}});
  assert.equal(ctx.state.pendingMaterial,undefined);assert.equal(ctx.sent.at(-1)[1].revalidation.reason,'New tools');assert.match(await render(ctx),/saveExecution/);
+});
+
+test('repositories: add by folder, approve a commit, follow the branch, refuse what the engine cannot use',async t=>{
+ const {mkdtempSync,rmSync,writeFileSync,mkdirSync}=require('node:fs'),{join}=require('node:path'),{tmpdir}=require('node:os'),{execFileSync}=require('node:child_process');
+ const dir=mkdtempSync(join(tmpdir(),'factory-ui-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const root=join(dir,'My shop'),git=(...a)=>execFileSync('git',['-c','user.name=t','-c','user.email=t@example.invalid','-c','commit.gpgsign=false',...a],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();
+ mkdirSync(join(root,'src'),{recursive:true});git('init','-q','-b','main');git('commit','-q','--allow-empty','-m','First');const first=git('rev-parse','HEAD');
+ const saved={...structuredClone(config),repositories:[]};let picked=join(root,'src'),delivered=[];
+ const ctx=context({'project.get':()=>structuredClone(saved),'project.configure':p=>void Object.assign(saved,p),'delivery.list':()=>delivered},{settingsTab:'Project'});
+ ctx.vscode.window.showOpenDialog=async()=>picked&&[{fsPath:picked}];
+ const {render,handle}=page('settings'),show=()=>render(ctx);
+ assert.match(await show(),/No repository is connected yet/);
+ await handle(ctx,{action:'pickRepository'});const n=ctx.state.newRepository;
+ assert.equal(n.id,'My-shop');assert.equal(n.baseline,first);assert.equal(n.git.branch,'main');assert.match(await show(),/data-key="new repository"/);
+ const values={id:'shop',path:n.path,kind:'project',baseline:first.slice(0,8),branch:'main'};
+ await assert.rejects(handle(ctx,{action:'saveRepository',id:'',values:{...values,baseline:'deadbeef'}}),/not in this repository/);
+ await handle(ctx,{action:'saveRepository',id:'',values});
+ assert.equal(saved.repositories[0].baseline,first,'the full commit number is stored');assert.equal(ctx.state.newRepository,undefined);assert.match(await show(),/Ready for work/);
+ await assert.rejects(handle(ctx,{action:'saveRepository',id:'',values}),/already called/);
+ git('commit','-q','--allow-empty','-m','By <hand>');const second=git('rev-parse','HEAD');writeFileSync(join(root,'x.txt'),'x');
+ let body=await show();assert.match(body,/Needs your approval/);assert.match(body,/By &lt;hand&gt;/);assert.match(body,/1 file</);
+ delivered=[{details:{repositories:[{commit:second,status:'COMMITTED'}]}}];assert.match(await show(),/Ready for work.*made by Factory/);delivered=[];
+ await handle(ctx,{action:'approveCommit',id:'shop',commit:second});assert.equal(saved.repositories[0].baseline,second);
+ git('checkout','-q','-b','next');body=await show();assert.match(body,/Wrong branch/);await handle(ctx,{action:'useBranch',id:'shop',branch:'next'});assert.equal(saved.repositories[0].git.branch,'next');assert.match(await show(),/Ready for work/);
+ picked=dir;await assert.rejects(handle(ctx,{action:'moveRepository',id:'shop'}),/not a Git repository/);picked=undefined;assert.equal(await handle(ctx,{action:'pickRepository'}),false);
+ await handle(ctx,{action:'removeRepository',id:'shop'});assert.deepEqual(saved.repositories,[]);
 });

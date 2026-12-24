@@ -1,5 +1,7 @@
 const {esc,icon,details,form,field,select,tag,heading,tabs}=require('../core.cjs');
-const {act,run,press,card,banner,page,muted,note,mono,check,editForm,pill,open}=require('../ui/parts.cjs');
+const {inspect,commit}=require('../git.cjs');
+const {basename,normalize}=require('node:path');
+const {act,run,press,card,banner,page,muted,note,mono,facts,check,editForm,pill,open}=require('../ui/parts.cjs');
 const choices=values=>values.map(value=>Array.isArray(value)?{value:value[0],label:value[1]}:{value,label:value});
 const list=value=>String(value??'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
 const numeric=(value,label,min=0)=>{const n=Number(value);if(String(value).trim()===''||!Number.isSafeInteger(n)||n<min)throw Error(label+' must be a whole number of at least '+min);return n;};
@@ -13,32 +15,53 @@ const help=(html,text)=>html.replace(/<\/label>$/,()=>'<small>'+esc(text)+'</sma
 const grid=(...fields)=>'<div class="grid">'+fields.join('')+'</div>';
 const limits=x=>grid(field('Longest run, in minutes','deadline',x.deadlineMs/60000),field('Retries after a failure','maxRetries',x.maxRetries));
 
-function projectTab(config,issues){
- const fields=r=>grid(...(r.id?[]:[field('Short ID','id')]),field('Folder on this computer','path',r.path),select('Agents may','kind',choices([['project','Change it (project)'],['reference','Only read it (reference)']]),r.kind),
-   help(field('Approved baseline commit','baseline',r.baseline),r.kind==='reference'?'Agents read this commit.':'Work starts from this commit.'),field('Branch','branch',r.git.branch),help(field('Remote','remote',r.git.remote),'Leave empty to keep commits on this computer.'))+
+/** What the engine will say about this repository when the next run starts, and the one step that corrects it. */
+function verdict(r,git,delivered){
+ if(git.problem)return ['block','cross','Not available',git.problem,''];
+ if(!git.head)return ['block','cross','No commit yet','Make a first commit, then approve it here.',''];
+ const approve=label=>act(label,{action:'approveCommit',id:r.id,commit:git.head},{kind:'primary',icon:'check'});
+ if(!git.approved)return ['block','cross','No approved commit',r.baseline?'The approved commit is not in this repository.':'Agents need a commit to start from.',approve('Approve the latest commit')];
+ if(r.kind==='reference')return ['done','check','Ready',git.newer.length?git.newer.length+' newer commits are not used by agents.':'',git.newer.length?approve('Use the latest commit'):''];
+ if(!git.branch||git.branch!==r.git.branch)return ['block','cross','Wrong branch',git.branch?'The folder is on '+git.branch+', but work is approved for '+(r.git.branch||'no branch')+'.':'The folder is on no branch.',git.branch?act('Work on '+git.branch,{action:'useBranch',id:r.id,branch:git.branch},{kind:'primary'}):''];
+ if(git.head!==git.approved&&!delivered.has(git.head))return ['wait','hand','Needs your approval','The latest commit was not made by Factory. Agents cannot start until you approve it.',approve('Approve the latest commit')];
+ return ['done','check','Ready for work','',''];
+}
+async function projectTab(ctx,config,issues){
+ const adding=ctx.state.newRepository,[states,deliveries]=await Promise.all([Promise.all(config.repositories.map(r=>inspect(r.path,r.baseline))),ctx.command('delivery.list',{})]);
+ const delivered=new Set(deliveries.flatMap(d=>d.details?.repositories??[]).filter(x=>['COMMITTED','PUSHED','BLOCKED'].includes(x.status)).map(x=>x.commit));
+ const fields=(r,git)=>grid(...(r.id&&!r.isNew?[]:[help(field('Short name','id',r.id),'Tasks refer to the repository by this name.')]),field('Folder on this computer','path',r.path),select('Agents may','kind',choices([['project','Change it (project)'],['reference','Only read it (reference)']]),r.kind),
+   help(field('Approved commit','baseline',r.baseline),r.kind==='reference'?'Agents read this commit.':'Work starts from this commit.'),
+   git?.branches?.length?select('Branch','branch',choices([...new Set([r.git.branch,...git.branches])].map(x=>[x,x||'None'])),r.git.branch):field('Branch','branch',r.git.branch),help(field('Remote','remote',r.git.remote),'Leave empty to keep commits on this computer.'+(git?.remotes?.length?' This folder has: '+git.remotes.join(', ')+'.':'')))+
   check('Push after each approved commit','autoPush',r.git.autoPush,'Needs a remote and a branch. Not used for a reference.')+check('A push releases to production','pushTriggersProduction',r.git.pushTriggersProduction,'Turn this on if your pipeline deploys from this branch.');
- return card('Project',editForm({action:'saveProjectName'},field('Project name','name',config.name)))+
-  config.repositories.map(r=>{
-   const missing=issues.filter(i=>i.subject===r.id);
-   return card(r.id,missing.map(i=>'<p class="on-block">'+esc(i.message)+'</p>').join('')+editForm({action:'saveRepository',id:r.id},'<input type="hidden" name="id" value="'+esc(r.id)+'">'+fields(r),{label:'Save repository'})+
-    '<div class="actions">'+act('Remove from this project',{action:'removeRepository',id:r.id},{kind:'danger'})+'</div>',{key:'repository '+r.id,right:r.kind==='project'?pill('done','play','Agents change this'):pill('queue','eye','Read-only reference')});
-  }).join('')+
-  card('Add a repository',note('Use a folder that already exists. Factory does not create or delete repositories.')+details('New repository',form({action:'saveRepository',id:''},fields({id:'',path:'',kind:'project',baseline:'',git:{branch:'',remote:'',autoPush:false}}),'Add repository')));
+ const form1=(r,git,label,other='')=>form({action:'saveRepository',id:r.isNew?'':r.id},(r.isNew?'':'<input type="hidden" name="id" value="'+esc(r.id)+'">')+fields(r,git),label,other);
+ return card('Repositories',note(config.repositories.length?'Folders your agents work with. Adding or removing one here never changes the folder itself.':'No repository is connected yet. Choose the folder of your project to begin.')+
+   (adding?'':'<div class="actions">'+act('Add a repository',{action:'pickRepository',reveal:'new repository'},{kind:'primary',icon:'plus'})+'</div>'))+
+  (adding?card('New repository',form1({...adding,isNew:true},adding.git1,'Add repository',act('Cancel',{action:'cancelRepository'},{kind:'ghost'})),{key:'new repository'}):'')+
+  config.repositories.map((r,i)=>{
+   const git=states[i],[tone,name,label,text,fix]=verdict(r,git,delivered),missing=issues.filter(x=>x.subject===r.id&&!['BASELINE_REQUIRED','REPOSITORY_UNAVAILABLE'].includes(x.code));
+   const commits=git.newer||[],mine=r.kind==='project'&&tone==='wait';
+   return card(r.id,(text||fix?'<div class="choice"><p>'+esc(text)+'</p>'+fix+'</div>':'')+missing.map(x=>'<p class="on-block">'+esc(x.message)+'</p>').join('')+
+    facts([['Folder',mono(r.path)],['Agents may',r.kind==='project'?'Change it':'Only read it'],...(r.kind==='project'?[['Branch',mono(r.git.branch||'None')]]:[]),['Approved commit',mono((git.approved||r.baseline||'None').slice(0,10))],...(git.head?[['Latest commit',mono(git.head.slice(0,10))+(delivered.has(git.head)?' '+muted('made by Factory'):'')]]:[]),...(git.changes?[['Not committed',esc(git.changes+(git.changes===1?' file':' files'))]]:[]),...(r.kind==='project'?[['After a commit',r.git.autoPush?'Push to '+mono(r.git.remote||'no remote'):'Stays on this computer']]:[])])+
+    (mine&&commits.length?'<h3>Commits since the approved one</h3><ul>'+commits.slice(0,8).map(c=>'<li>'+mono(c)+'</li>').join('')+(commits.length>8?'<li>'+(commits.length-8)+' more</li>':'')+'</ul>':'')+
+    details('Edit '+r.id,form1(r,git,'Save repository',act('Discard',{action:'discard'})),'edit')+
+    '<div class="actions">'+act('Choose another folder',{action:'moveRepository',id:r.id})+act('Show folder',{action:'showFolder',path:r.path})+act('Remove from this project',{action:'removeRepository',id:r.id},{kind:'danger'})+'</div>',{key:'repository '+r.id,right:pill(tone,name,label)});
+  }).join('')+card('Project',editForm({action:'saveProjectName'},field('Project name','name',config.name)));
 }
 
 function servicesTab(ctx,config){
  const known=ctx.state.serviceDiagnostics,env=ctx.state.diagnosticEnvironment||config.execution.environment||'development';
  const mechanisms=[['environment','Environment variable'],['secret-tool','Linux secret store (secret-tool)'],['keychain','macOS keychain']];
- const serviceForm=(s,label)=>form({action:'saveService',id:s.id},(s.id?'<input type="hidden" name="id" value="'+esc(s.id)+'">':'')+grid(...(s.id?[]:[field('Short ID','id')]),field('Name','name',s.name),field('Address','endpoint',s.endpoint),select('Environment','environment',choices(['development','test','production']),s.environment)),label);
+ const serviceForm=(s,label,other='')=>form({action:'saveService',id:s.id},(s.id?'<input type="hidden" name="id" value="'+esc(s.id)+'">':'')+grid(...(s.id?[]:[field('Short ID','id')]),field('Name','name',s.name),field('Address','endpoint',s.endpoint),select('Environment','environment',choices(['development','test','production']),s.environment)),label,other);
  const passwordForm=(s,c,label)=>form({action:'saveCredential',serviceId:s.id,key:c.configKey},grid(select('Kept in','mechanism',choices([...mechanisms,...(mechanisms.some(m=>m[0]===c.mechanism)?[]:[[c.mechanism,c.mechanism]])]),c.mechanism),help(field('Its name there','reference',c.reference),'The name only, never the value.'),field('Name the agent sees','configKey',c.configKey)),label);
  const state=(s,c)=>{const d=known?.find(d=>d.serviceId===s.id&&d.configKey===c.configKey&&d.reference===c.reference&&d.mechanism===c.mechanism);return !d?muted('Not checked'):d.available?pill('done','check','Found'):pill('block','cross',d.reason||'Not found');};
- return card('Passwords and keys',note('Enter names only. The value stays where you keep it on this computer and is never stored here. Ordinary runs never receive production values.')+form({action:'checkCredentials'},select('Environment','environment',envs,env),'Check that they can be found'))+
+ const first=config.services.length?'':' No service is connected yet.';
+ return card('Services',note('Databases and other services your agents may use. A service must already run; Factory does not install or start it.'+first)+(ctx.state.newService?'':'<div class="actions">'+act('Add a service',open('settings',{newService:true,reveal:'new service'}),{kind:'primary',icon:'plus'})+'</div>'))+
+  (ctx.state.newService?card('New service',serviceForm({id:'',name:'',environment:'development',endpoint:''},'Add service',act('Cancel',open('settings',{newService:false}),{kind:'ghost'})),{key:'new service'}):'')+(config.services.some(s=>s.credentials.length)?card('Passwords and keys',note('Enter names only. The value stays where you keep it on this computer and is never stored here. Ordinary runs never receive production values.')+form({action:'checkCredentials'},select('Environment','environment',envs,env),'Check that they can be found')):'')+
   config.services.map(s=>{const c=ctx.state.serviceConnectivity?.[s.id];return card(s.name,'<p>'+mono(s.endpoint)+' '+muted(s.environment)+'</p>'+
    (c?'<p>'+pill(...({PASS:['done','check','Reachable'],BLOCKED:['block','cross','Not reachable']}[c.status]||['queue','dash',c.status]))+' '+esc(c.reason||'')+' '+muted('Checked from this computer')+'</p>':'')+
    s.credentials.map(x=>'<div class="choice" data-key="'+esc(x.configKey)+'"><strong class="mono">'+esc(x.configKey)+'</strong>'+state(s,x)+'</div>'+details('Change '+x.configKey,passwordForm(s,x,'Save')+act('Remove this reference',{action:'removeCredential',serviceId:s.id,key:x.configKey},{kind:'danger'}))).join('')+
    details('Add a password or key',passwordForm(s,{mechanism:'environment',reference:'',configKey:''},'Add'))+details('Edit service',serviceForm(s,'Save service'),'edit')+
-   '<div class="actions">'+act('Check connection',{action:'checkConnectivity',id:s.id})+act('Remove',{action:'removeService',id:s.id},{kind:'danger'})+'</div>',{key:'service '+s.id,right:muted(s.id)});}).join('')+
-  card('Add a service',note('A service must already run. Factory does not install or start it.')+details('New service',serviceForm({id:'',name:'',environment:'development',endpoint:''},'Add service')));
+   '<div class="actions">'+act('Check connection',{action:'checkConnectivity',id:s.id})+act('Remove',{action:'removeService',id:s.id},{kind:'danger'})+'</div>',{key:'service '+s.id,right:muted(s.id)});}).join('');
 }
 
 function executionTab(ctx,config){
@@ -91,7 +114,7 @@ async function render(ctx){
  ctx.state.settingsTab=active;
  let html=tabs('Settings',names.map(t=>[t,open('settings',{settingsTab:t})]),active);
  if(issues.length)html+=banner('block','decisions',issues.length+(issues.length===1?' thing':' things')+' to fix before new work can start',issues.map(i=>'<p>'+esc((i.subject?i.subject+': ':'')+i.message)+'.</p>').join(''),[...new Set(issues.map(tabOf))].filter(t=>t!==active).map(t=>act('Open '+t,open('settings',{settingsTab:t}))).join(''),'issues');
- html+=ctx.state.pendingMaterial?await material(ctx,config):active==='Project'?projectTab(config,issues):active==='Services'?servicesTab(ctx,config):active==='Agent profiles'?await profilesTab(ctx,config):executionTab(ctx,config);
+ html+=ctx.state.pendingMaterial?await material(ctx,config):active==='Project'?await projectTab(ctx,config,issues):active==='Services'?servicesTab(ctx,config):active==='Agent profiles'?await profilesTab(ctx,config):executionTab(ctx,config);
  return page(heading('Settings','settings',esc(config.name)),'',html);
 }
 
@@ -137,15 +160,18 @@ async function handle(ctx,msg){
  if(['saveRepository','removeRepository','saveService','removeService','saveCredential','removeCredential'].includes(msg.action)){
   const config=await ctx.command('project.get');
   if(msg.action==='saveRepository'){
-   const id=required(v.id,'Repository ID');
-   const r={id,path:required(v.path,'Local repository path'),kind:v.kind,baseline:required(v.baseline,'Approved baseline'),git:{branch:String(v.branch||'').trim(),remote:String(v.remote||'').trim(),autoPush:v.kind==='project'&&!!v.autoPush,pushTriggersProduction:!!v.pushTriggersProduction}};
-   await saveConfig(ctx,{repositories:replace(config.repositories,msg.id,r)});
+   const id=required(v.id,'Short name'),named=required(v.baseline,'Approved commit');required(v.path,'Folder');
+   if(!msg.id&&config.repositories.some(r=>r.id===id))throw Error('Another repository is already called '+id);
+   // A short number is completed here; the engine only accepts full ones.
+   const full=await commit(v.path,named);if(!full&&(await inspect(v.path)).root)throw Error('The commit '+named+' is not in this repository.');
+   const r={id,path:required(v.path,'Local repository path'),kind:v.kind,baseline:full||named,git:{branch:String(v.branch||'').trim(),remote:String(v.remote||'').trim(),autoPush:v.kind==='project'&&!!v.autoPush,pushTriggersProduction:!!v.pushTriggersProduction}};
+   await saveConfig(ctx,{repositories:replace(config.repositories,msg.id,r)});ctx.state.newRepository=undefined;
   }else if(msg.action==='removeRepository'){
    if(await confirm(ctx,'Remove '+msg.id+' from this project? Its folder is not touched.'))await saveConfig(ctx,{repositories:config.repositories.filter(x=>x.id!==msg.id)});
   }else if(msg.action==='saveService'){
    const prior=config.services.find(s=>s.id===msg.id);
    const s={id:required(v.id,'Service ID'),name:required(v.name,'Service name'),environment:v.environment,endpoint:required(v.endpoint,'Prepared endpoint'),credentials:prior?.credentials||[]};
-   await saveConfig(ctx,{services:replace(config.services,msg.id,s)});ctx.state.serviceDiagnostics=undefined;ctx.state.serviceConnectivity=undefined;
+   await saveConfig(ctx,{services:replace(config.services,msg.id,s)});if(!msg.id)ctx.state.newService=false;ctx.state.serviceDiagnostics=undefined;ctx.state.serviceConnectivity=undefined;
   }else if(msg.action==='removeService'){
    if(await confirm(ctx,'Remove '+msg.id+' from this project? The service itself is not touched.'))await saveConfig(ctx,{services:config.services.filter(x=>x.id!==msg.id)});
    ctx.state.serviceDiagnostics=undefined;ctx.state.serviceConnectivity=undefined;
@@ -162,6 +188,23 @@ async function handle(ctx,msg){
    await saveConfig(ctx,{services:config.services});ctx.state.serviceDiagnostics=undefined;
   }
   return true;
+ }
+ if(msg.action==='cancelRepository'){ctx.state.newRepository=undefined;return true;}
+ if(msg.action==='showFolder'){await ctx.vscode.commands.executeCommand('revealFileInOS',ctx.vscode.Uri.file(msg.path));return false;}
+ if(['pickRepository','moveRepository','approveCommit','useBranch'].includes(msg.action)){
+  const config=await ctx.command('project.get'),prior=config.repositories.find(r=>r.id===msg.id);
+  if(msg.action!=='pickRepository'&&!prior)throw Error('This repository is no longer connected.');
+  const save=change=>saveConfig(ctx,{repositories:replace(config.repositories,prior.id,{...prior,...change})});
+  if(msg.action==='approveCommit'){await save({baseline:msg.commit});return true;}
+  if(msg.action==='useBranch'){await save({git:{...prior.git,branch:msg.branch}});return true;}
+  const [uri]=await ctx.vscode.window.showOpenDialog({canSelectFiles:false,canSelectFolders:true,canSelectMany:false,openLabel:'Use this repository'})||[];
+  if(!uri)return false;
+  const git=await inspect(uri.fsPath,prior?.baseline);
+  if(git.problem)throw Error(git.problem);
+  const path=normalize(git.root);
+  if(prior){if(!git.approved)throw Error('The approved commit of '+prior.id+' is not in that folder. Remove the repository and add the folder as a new one instead.');await save({path});return true;}
+  const base=basename(path).replace(/[^A-Za-z0-9_.-]+/g,'-').replace(/^[^A-Za-z0-9]+/,'')||'repository';let id=base;for(let n=2;config.repositories.some(r=>r.id===id);n++)id=base+'-'+n;
+  ctx.state.newRepository={id,path,kind:'project',baseline:git.head||'',git:{branch:git.branch||'',remote:'',autoPush:false},git1:git};return true;
  }
  if(msg.action==='createProfile'){
   const profile=await ctx.command('project.createProfile',{templateId:v.templateId,overrides:v.name?.trim()?{name:v.name.trim()}:{}});
