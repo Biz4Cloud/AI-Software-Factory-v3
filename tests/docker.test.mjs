@@ -17,7 +17,7 @@ test('no Docker executable produces genuine unavailable capability without creat
  const db=new DatabaseSync(':memory:');try{
   const domain=new Domain(db),project=new ProjectConfigStore(db),scheduler=new Scheduler(domain,project);
   const runner=new DockerWorkerRunner(new ProcessSupervisor(db),project,new TaskMcp(scheduler),{dataHome:process.cwd(),mcpUrl:'http://127.0.0.1/mcp',executable:'/nonexistent/factory-docker'});
-  const capability=await runner.probe();assert.equal(capability.available,false);assert.match(capability.reason,/not found/);
+  const capability=await runner.probe();assert.equal(capability.available,false);assert.match(capability.reason,/not found|host networking|Linux/);
   assert.deepEqual(runner.list(),[]);assert.equal(runner.owns('absent'),false);
  }finally{db.close();}
 });

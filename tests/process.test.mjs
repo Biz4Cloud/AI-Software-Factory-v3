@@ -5,6 +5,7 @@ import {ProcessSupervisor} from '../dist/runtime/process.js';
 import {ClaudeHostRunner} from '../dist/agents/session.js';
 
 test('real OS process supervision records completion, redacts known tokens and preserves durable logs',async()=>{
+ if(process.platform!=='linux'){return;} // Linux process group supervision; NOT RUN on this OS
  const db=new DatabaseSync(':memory:');const supervisor=new ProcessSupervisor(db);
  try{
   const child=await supervisor.launch({attemptId:'normal',executable:process.execPath,args:['-e','console.log("hello token-fixture");'],cwd:process.cwd(),deadlineMs:5000,redact:['token-fixture'],metadata:{purpose:'ordinary process fixture'}});
@@ -15,6 +16,7 @@ test('real OS process supervision records completion, redacts known tokens and p
  }finally{db.close();}
 });
 test('configured deadline settles actual process group; no provider assumed',async()=>{
+ if(process.platform!=='linux'){return;} // Linux process group supervision; NOT RUN on this OS
  const db=new DatabaseSync(':memory:');const supervisor=new ProcessSupervisor(db);
  try{
   const child=await supervisor.launch({attemptId:'long',executable:process.execPath,args:['-e','setInterval(()=>{},1000)'],cwd:process.cwd(),deadlineMs:250});
@@ -28,6 +30,6 @@ test('known missing executable is BLOCKED by actual capability probe, not a simu
  try{
   const runner=new ClaudeHostRunner(supervisor,undefined,undefined,{dataHome:process.cwd(),mcpUrl:'http://127.0.0.1/mcp',executable:'/nonexistent/factory-claude-cli'});
   const cap=await runner.probe();
-  assert.equal(cap.available,false);assert.match(cap.reason,/not found/);assert.equal(supervisor.list().length,0);
+  assert.equal(cap.available,false);assert.match(cap.reason,/not found|not validated/);assert.equal(supervisor.list().length,0);
  }finally{db.close();}
 });

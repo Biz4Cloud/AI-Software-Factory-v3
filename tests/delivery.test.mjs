@@ -9,7 +9,7 @@ import { Domain } from '../dist/domain/index.js';
 import { Reservations } from '../dist/engine/reservations.js';
 import { GitDelivery } from '../dist/delivery/git.js';
 
-const git=(path,...args)=>execFileSync('git',args,{cwd:path,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+const git=(path,...args)=>execFileSync('git',['-c','safe.bareRepository=all',...args],{cwd:path,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
 function fixture(t, count=1) {
   const root=mkdtempSync(join(tmpdir(),'factory-git-')), db=new DatabaseSync(':memory:');
   t.after(()=>{db.close();rmSync(root,{recursive:true,force:true});});
