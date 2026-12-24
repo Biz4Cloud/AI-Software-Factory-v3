@@ -13,7 +13,8 @@ export interface ProcessControl {
  /** Windows has no group to anchor ownership: members are proven individually, so a vanished leader does not block cleanup. */
  ownedOnly:boolean;
  identity(pid:number):Promise<string|undefined>;
- members(pid:number,known?:Record<string,string>,until?:string):Promise<Map<number,string>>;
+ /** Rejects when the process state cannot be determined; an empty map always means "proven absent". `maxAgeMs` lets periodic snapshots reuse a recent shared process table. */
+ members(pid:number,known?:Record<string,string>,until?:string,maxAgeMs?:number):Promise<Map<number,string>>;
  signal(pid:number,signal:Signal,members:Map<number,string>):Promise<void>;
 }
 export interface ProcessControlCapability {available:boolean;kind?:ProcessControl['kind'];reason?:string;}
@@ -76,12 +77,30 @@ const ps:ProcessControl={
 };
 
 const system32=()=>(process.env.SystemRoot??process.env.SYSTEMROOT??'C:\\Windows')+'\\System32\\';
-const windowsTable=async()=>{
- const script="$ErrorActionPreference='SilentlyContinue';Get-CimInstance Win32_Process|ForEach-Object{if($_.CreationDate){'{0},{1},{2}' -f $_.ProcessId,$_.ParentProcessId,$_.CreationDate.ToUniversalTime().Ticks}}";
+type WindowsTable=Map<number,{parent:number;created:string}>;
+const queryWindowsTable=async():Promise<WindowsTable>=>{
+ const script="$ErrorActionPreference='Stop';Get-CimInstance Win32_Process|ForEach-Object{if($_.CreationDate){'{0},{1},{2}' -f $_.ProcessId,$_.ParentProcessId,$_.CreationDate.ToUniversalTime().Ticks}}";
  const out=(await exec(system32()+'WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{timeout:20000,maxBuffer:8*1024*1024,encoding:'utf8',windowsHide:true})).stdout;
- const table=new Map<number,{parent:number;created:string}>();
+ const table:WindowsTable=new Map();
  for(const line of out.split(/\r?\n/)){const m=/^(\d+),(\d+),(\d+)$/.exec(line.trim());if(m)table.set(Number(m[1]),{parent:Number(m[2]),created:m[3]!});}
+ // The engine itself must be listed; otherwise the table is unusable and absence of a process proves nothing.
+ if(!table.has(process.pid))throw Error('Windows process table is unavailable');
  return table;
+};
+/**
+ * One query at a time, shared by every supervised process. A caller that needs a table newer than its own request waits
+ * for the query in flight and then shares a single follow-up query; periodic snapshots may reuse a recent result.
+ */
+let running:Promise<WindowsTable>|undefined,followUp:Promise<WindowsTable>|undefined,recent:{at:number;table:WindowsTable}|undefined;
+function startQuery():Promise<WindowsTable>{
+ const p:Promise<WindowsTable>=queryWindowsTable().then(table=>{recent={at:Date.now(),table};return table;}).finally(()=>{if(running===p)running=undefined;});
+ running=p;return p;
+}
+const windowsTable=(maxAgeMs=0):Promise<WindowsTable>=>{
+ if(maxAgeMs>0&&recent&&Date.now()-recent.at<=maxAgeMs)return Promise.resolve(recent.table);
+ if(!running)return startQuery();
+ if(maxAgeMs>0)return running; // a periodic snapshot only needs a recent table: join the query in flight
+ return followUp??=running.then(()=>undefined,()=>undefined).then(()=>{followUp=undefined;return running??startQuery();});
 };
 const ticks=(ms:number)=>BigInt(Math.trunc(ms)+62135596800000)*10000n;
 const bigger=(a:string,b:string)=>BigInt(a)>BigInt(b);
@@ -94,8 +113,8 @@ const windows:ProcessControl={
   * children (parent id still equal to the old leader id) are accepted only if created before the leader exit time,
   * so a process that reuses the id later is never owned.
   */
- async members(pid,known,until){
-  const table=await windowsTable(),members=new Map<number,string>(),queue:number[]=[];
+ async members(pid,known,until,maxAgeMs){
+  const table=await windowsTable(maxAgeMs),members=new Map<number,string>(),queue:number[]=[];
   const rootIdentity=known?.[String(pid)];
   if(!rootIdentity)return members;
   const rootCreated=rootIdentity.slice(4);

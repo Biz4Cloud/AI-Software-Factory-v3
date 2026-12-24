@@ -23,7 +23,12 @@ const control=async()=>{
  return c;
 };
 const tickNow=()=>String(windowsTicks(Date.now()));
-async function owned(c:ProcessControl,r:ProcessRecord):Promise<Map<number,string>>{return r.pid?c.members(r.pid,r.tree,r.exitTicks):new Map();}
+/** Unknown state rejects; an empty map means the owned processes are proven gone. */
+async function owned(c:ProcessControl,r:ProcessRecord,maxAgeMs?:number):Promise<Map<number,string>>{
+ if(!r.pid)return new Map();
+ if(c.ownedOnly&&!r.tree)throw Error('Process identity was not recorded; ownership cannot be verified');
+ return c.members(r.pid,r.tree,r.exitTicks,maxAgeMs);
+}
 async function alive(c:ProcessControl,r:ProcessRecord):Promise<boolean>{return (await owned(c,r)).size>0;}
 /** Verify the recorded leader before the first POSIX signal; Windows members are proven individually by creation time. */
 async function terminate(c:ProcessControl,r:ProcessRecord):Promise<boolean>{
@@ -50,9 +55,9 @@ async function terminate(c:ProcessControl,r:ProcessRecord):Promise<boolean>{
  return !await alive(c,r);
 }
 /** Persisted descendant snapshot (Windows only) so recovery can prove ownership after the leader has exited. */
-async function refreshTree(c:ProcessControl,r:ProcessRecord):Promise<boolean>{
+async function refreshTree(c:ProcessControl,r:ProcessRecord,maxAgeMs=0):Promise<boolean>{
  if(!c.ownedOnly||!r.pid||!r.tree)return false;
- const found=await c.members(r.pid,r.tree,r.exitTicks);
+ const found=await c.members(r.pid,r.tree,r.exitTicks,maxAgeMs);
  let changed=false;
  for(const [id,identity] of found)if(r.tree[String(id)]!==identity){r.tree[String(id)]=identity;changed=true;}
  return changed;
@@ -82,13 +87,14 @@ export class ProcessSupervisor {
   const r:ProcessRecord={attemptId:spec.attemptId,executable:spec.executable,cwd:spec.cwd,metadata:spec.metadata,state:'STARTING',requestedAt:now()};
   this.save(r); // persist before launching
   const sanitize=(line:string)=>{for(const secret of spec.redact??[])if(secret)line=line.split(secret).join('[REDACTED]');return line;};
+  const launchTicks=tickNow(); // taken before spawn so it never post-dates the child's creation time
   let child:ChildProcess;
   try{child=spawn(spec.executable,spec.args,{cwd:spec.cwd,env:spec.env??process.env,detached:true,windowsHide:true,stdio:['pipe','pipe','pipe'],shell:false});}
   catch(e){r.state='EXITED';r.endedAt=now();r.outcome='FAILED';r.reason='Launch failed: '+(e instanceof Error?e.message:String(e));this.save(r);throw e;}
   let stopped:string|undefined,providerError:string|undefined,launchError:string|undefined,finish!: (v:ProcessResult)=>void;
   let identityReady:Promise<void>=Promise.resolve();
   const completion=new Promise<ProcessResult>(resolve=>{finish=resolve;});
-  let finalizing=false,treeTimer:NodeJS.Timeout|undefined;
+  let finalizing=false,treeTimer:NodeJS.Timeout|undefined,snapshotBusy=false;
   const deadline=setTimeout(()=>{void stop('Session deadline exceeded');},spec.deadlineMs);
   const finalize=async(code:number|null,signal:NodeJS.Signals|null)=>{
    if(finalizing)return;finalizing=true;clearTimeout(deadline);
@@ -144,7 +150,10 @@ export class ProcessSupervisor {
   await new Promise<void>(resolve=>{
    child.once('spawn',()=>{
     r.pid=child.pid;r.startedAt=now();r.state='RUNNING';this.save(r);
-    identityReady=(async()=>{try{if(r.pid)r.identity=await c.identity(r.pid);if(c.ownedOnly&&r.pid&&r.identity){r.tree={[String(r.pid)]:r.identity};const snap=()=>{if(finalizing)return;void refreshTree(c,r).then(changed=>{if(changed&&!finalizing)this.save(r);}).catch(()=>{});};if(!finalizing){setTimeout(snap,500).unref();treeTimer=setInterval(snap,2000);treeTimer.unref();}}this.save(r);}catch(e){this.log(r,'engine','Process identity unavailable: '+String(e));}})();
+    identityReady=(async()=>{try{if(r.pid){const id=await c.identity(r.pid); // rejects when the process table cannot be read: ownership then stays unknown
+     if(c.ownedOnly&&!id)r.tree={[String(r.pid)]:'win:'+launchTicks}; // leader already exited: orphans are bounded by the launch time
+     else r.identity=id;}
+     if(c.ownedOnly&&r.pid&&r.identity){r.tree={[String(r.pid)]:r.identity};const snap=()=>{if(finalizing||snapshotBusy)return;snapshotBusy=true;void refreshTree(c,r,1500).then(changed=>{if(changed&&!finalizing)this.save(r);}).catch(()=>{}).finally(()=>{snapshotBusy=false;});};if(!finalizing){setTimeout(snap,500).unref();treeTimer=setInterval(snap,2000);treeTimer.unref();}}this.save(r);}catch(e){this.log(r,'engine','Process identity unavailable: '+String(e));}})();
     resolve();
    });
    child.once('error',e=>{launchError='Launch error: '+e.message;this.log(r,'engine',launchError);resolve();});
@@ -152,7 +161,7 @@ export class ProcessSupervisor {
     // A leaked child can hold stdout/stderr open after the leader has exited. Settle its group
     // promptly; close still drains buffered logs in the ordinary path.
     if(c.ownedOnly)r.exitTicks=String(windowsTicks(Date.now()));
-    void (async()=>{await identityReady;if(c.ownedOnly&&await refreshTree(c,r))this.save(r);if(r.pid&&r.identity&&await alive(c,r))await terminate(c,r);})().catch(e=>{launchError='Failed to settle child group: '+String(e);});
+    void (async()=>{await identityReady;if(c.ownedOnly&&await refreshTree(c,r))this.save(r);if(r.pid&&(r.identity||c.ownedOnly)&&await alive(c,r))await terminate(c,r);})().catch(e=>{launchError='Failed to settle child group: '+String(e);});
     setTimeout(()=>{if(!finalizing)void finalize(code,signal);},2500).unref();
    });
    child.once('close',(code,signal)=>void finalize(code,signal));
