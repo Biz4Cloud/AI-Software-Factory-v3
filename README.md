@@ -5,7 +5,19 @@ Give Factory a problem or a task plan. AI agents write the code in containers on
 ![Factory in VS Code while an agent works on a task](docs/images/install/overview-working.png)
 
 > [!NOTE]
-> Factory 0.3.0 is an early version. It has been used for real work only on Windows 11. Linux is partly tested and macOS has not been tried; [help is welcome](CONTRIBUTING.md#where-help-is-wanted).
+> Factory 0.3.0 is an early version. It has been used for real work only on Windows 11. Linux is partly tested and macOS has not been tried.
+
+## Looking for contributors
+
+Factory is young, and there is plenty of room to shape it. We are looking for people to:
+
+- [run the tests on macOS](https://github.com/Biz4Cloud/AI-Software-Factory-v3/issues/1) or [try Factory there](https://github.com/Biz4Cloud/AI-Software-Factory-v3/issues/3)
+- [follow the installation guide on a Linux desktop](https://github.com/Biz4Cloud/AI-Software-Factory-v3/issues/2)
+- [translate the installation guide](https://github.com/Biz4Cloud/AI-Software-Factory-v3/issues/4)
+- [test the extension with a keyboard and a screen reader](https://github.com/Biz4Cloud/AI-Software-Factory-v3/issues/5)
+- [build example worker images for Python, .NET, Java and Go](https://github.com/Biz4Cloud/AI-Software-Factory-v3/issues/6)
+
+You can build the project and run its tests without a Claude subscription. Start with [CONTRIBUTING](CONTRIBUTING.md), or [open an issue](https://github.com/Biz4Cloud/AI-Software-Factory-v3/issues/new/choose) with your own idea.
 
 ## What it does
 
@@ -29,7 +41,7 @@ npm ci
 npm test
 ```
 
-[CONTRIBUTING](CONTRIBUTING.md) explains the rest and lists good places to start. Please report security problems [privately](SECURITY.md).
+[CONTRIBUTING](CONTRIBUTING.md) explains the rest. Please report security problems [privately](SECURITY.md).
 
 ## Documentation
 
