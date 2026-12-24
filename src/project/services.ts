@@ -34,6 +34,11 @@ function endpointTarget(endpoint: string): {host:string;port:number} {
   if (!url.hostname || !port || !Number.isInteger(port) || port < 1 || port > 65535) throw Error('Supply an endpoint with a supported scheme or explicit TCP port');
   return {host:url.hostname.replace(/^\[|\]$/g,''),port};
 }
+const dockerHost='host.docker.internal';
+/** A loopback endpoint means the host machine. Inside a bridge container loopback is the container itself, so name the host instead. */
+export function bridgeEndpoint(endpoint:string):string{
+  return endpoint.replace(/^((?:[A-Za-z][A-Za-z0-9+.-]*:\/\/)?)(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?=[:/]|$)/i,(_match,scheme:string)=>scheme+dockerHost);
+}
 function tcpCheck(host:string,port:number,timeoutMs:number):Promise<void>{
   return new Promise((resolve,reject)=>{
     const socket=connect({host,port});
@@ -124,7 +129,7 @@ export class PreparedServices {
     if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>10_000)throw Error('Connectivity timeout must be between 1 and 10000 ms');
     const base={serviceId:service.id,endpoint:service.endpoint,checkedAt:new Date().toISOString()};
     if(service.environment==='production'&&!productionAuthorized)return {...base,status:'BLOCKED',reason:'Production target requires explicit release authorization'};
-    try{const {host,port}=endpointTarget(service.endpoint);await tcpCheck(host,port,timeoutMs);return {...base,status:'PASS'};}
+    try{const {host,port}=endpointTarget(service.endpoint);await tcpCheck(host.toLowerCase()===dockerHost?'127.0.0.1':host,port,timeoutMs);return {...base,status:'PASS'};}
     catch(e){return {...base,status:'BLOCKED',reason:e instanceof Error?e.message:'Connectivity unavailable'};}
   }
 }

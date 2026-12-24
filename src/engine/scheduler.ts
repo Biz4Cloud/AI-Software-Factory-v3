@@ -245,17 +245,29 @@ export class Scheduler {
   if(!profile||i.tries>=1+Math.min(profile.limits.maxRetries,this.project.get().execution.maxRetries))throw Error('Coordinator retry limit reached; operator resolution required');
   i.reason=str(reason,'retry reason');i.status='PENDING';delete i.attemptId;this.store('scheduler_issues',i.id,i);return i;
  }
+ /** The one verification of a submission has ended without the required checks or review: nothing else will continue it. */
+ private incompleteVerification(t:Task,attempts:Attempt[]):string|undefined{
+  if(t.status!=='IN_REVIEW'||!t.submissionId)return;
+  const verification=attempts.filter(a=>a.kind==='verification'&&a.submissionId===t.submissionId);
+  if(!verification.length||verification.some(active))return;
+  const checks=this.domain.list<Check>('check',{taskId:t.id}).filter(c=>c.submissionId===t.submissionId);
+  const review=this.domain.list<Review>('review',{taskId:t.id}).filter(r=>r.submissionId===t.submissionId).at(-1);
+  if(t.acceptanceCriteria.every(c=>checks.filter(x=>x.criterionId===c.id).at(-1)?.result==='PASS')&&(!t.requiresReview||review?.result==='PASS'))return;
+  const refused=this.reports(verification.at(-1)!.id).findLast(r=>r.action==='result.blocked')?.content.message;
+  return (refused?String(refused)+'. ':'')+'Verification ended without the required result; request a targeted correction';
+ }
  taskWaiting(t:Task){
   const eligibility=this.domain.eligibility(t.id);
   const attempts=this.domain.list<Attempt>('attempt',{taskId:t.id});
   const queued=attempts.filter(a=>a.status==='QUEUED');
   const reasons=[...eligibility.reasons,...queued.flatMap(a=>this.waiting(a)),...(this.taskBlockers?.(t)??[])];
   for(const issue of this.blockingIssues(t))reasons.push({code:'SEMANTIC_ISSUE',detail:issue.id});
+  const incomplete=this.incompleteVerification(t,attempts);if(incomplete)reasons.push({code:'VERIFICATION_INCOMPLETE',detail:incomplete});
   if(eligibility.state==='READY'){
    try {this.project.snapshotProfile(t.primaryAgent);}catch(e){reasons.push({code:'PROFILE_UNAVAILABLE',detail:String(e)});}
    if(attempts.some(a=>a.kind==='implementation')&&!attempts.some(a=>a.kind==='implementation'&&active(a)))reasons.push({code:'CONTINUATION_REQUIRED',detail:'Prior attempt settled without submission or re-admission'});
   }
-  return {...eligibility,state:reasons.some(r=>r.code==='PROFILE_UNAVAILABLE'||r.code==='CONTINUATION_REQUIRED'||r.code==='HOST_WORK_NOT_AUTHORIZED'||r.code==='SEMANTIC_ISSUE'||r.code==='CLAUDE_NOT_AVAILABLE'||r.code==='DOCKER_RUNNER_NOT_AVAILABLE'||r.code==='EXTERNAL_UNKNOWN'||r.code==='EXTERNAL_FAILED')?'BLOCKED':(eligibility.state==='READY'&&reasons.length||reasons.some(r=>r.code==='EXTERNAL_WAIT')&&!attempts.some(a=>a.status==='RUNNING'))?'WAITING':eligibility.state,reasons};
+  return {...eligibility,state:reasons.some(r=>r.code==='PROFILE_UNAVAILABLE'||r.code==='VERIFICATION_INCOMPLETE'||r.code==='CONTINUATION_REQUIRED'||r.code==='HOST_WORK_NOT_AUTHORIZED'||r.code==='SEMANTIC_ISSUE'||r.code==='CLAUDE_NOT_AVAILABLE'||r.code==='DOCKER_RUNNER_NOT_AVAILABLE'||r.code==='EXTERNAL_UNKNOWN'||r.code==='EXTERNAL_FAILED')?'BLOCKED':(eligibility.state==='READY'&&reasons.length||reasons.some(r=>r.code==='EXTERNAL_WAIT')&&!attempts.some(a=>a.status==='RUNNING'))?'WAITING':eligibility.state,reasons};
  }
  dispatch(command:string,raw:unknown={}):unknown{
   const p=object(raw);

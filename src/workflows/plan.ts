@@ -63,6 +63,13 @@ export class PlanWorkflow {
    if(!changed)throw Error('Missing plan references or dependency cycle: '+[...pending.keys()].join(', '));
   }
  }
+ /** Dry run of plan.apply: throws the reason a proposal could not be applied and always leaves the draft unchanged. */
+ checkProposal(id:string,proposal:unknown):void{
+  const known=new Set(this.tasks(id).map(t=>t.id));
+  this.domain.db.exec('BEGIN IMMEDIATE');
+  try{this.addDefinitions(id,object(proposal));for(const t of this.tasks(id))if(!known.has(t.id))this.validateDraftReferences(t);}
+  finally{this.domain.db.exec('ROLLBACK');}
+ }
  private selected(id:string,raw:unknown):Task[]{
   const all=this.tasks(id);
   const selected=raw===undefined?all.filter(t=>!t.parentId&&t.status!=='CANCELLED').map(t=>t.id):ids(raw,'taskIds');
@@ -123,7 +130,7 @@ export class PlanWorkflow {
     return this.atomic(()=>this.scheduler.queue({workflowId:w.id,profileId:choice,kind:'planning',intent:{context:{
      source:this.source(w.id),draftTasks:this.tasks(w.id),draftPhases:this.phases(w.id),ownerDirections:p.instructions,
      profiles:this.project.listProfiles().filter(x=>x.enabled).map(({id,role,name})=>({id,role,name})),
-     instruction:'Read relevant prepared inputs only. Use propose_work with proposal object containing phases (id,title,humanAcceptance), tasks (id,title,description,scope:{writes:[{repoId,path}],resources:[]},deliverables,acceptanceCriteria:[{id,description}],dependencies,executionMode,primaryAgent,contributingAgents,references,outOfScope,reviewRequirements,humanAcceptance,phaseId?,parentId?,requiresReview,requiredDelivery,hostWorkAuthorized). Use stable IDs. Preserve existing draft definitions, report suggested edits in reason or separate proposal; do not modify code or approve work. New definitions may be applied by owner explicitly.'
+     instruction:'Read relevant prepared inputs only. Use propose_work with proposal object containing phases (id,title,humanAcceptance), tasks (id,title,description,scope:{writes:[{repoId,path}],resources:[]},deliverables,acceptanceCriteria:[{id,description}],dependencies,executionMode,primaryAgent,contributingAgents,references,outOfScope,reviewRequirements,humanAcceptance,phaseId?,parentId?,requiresReview,requiredDelivery,hostWorkAuthorized). executionMode is DIRECT or DECOMPOSED (a parent with subtasks); humanAcceptance, requiresReview, requiredDelivery and hostWorkAuthorized are booleans; primaryAgent and contributingAgents are profile ids. An invalid proposal is refused with its reason: correct it and submit again. Use stable IDs. Preserve existing draft definitions and include only new ones in the proposal; report suggested edits to existing ones in reason; do not modify code or approve work. New definitions may be applied by owner explicitly.'
     }}}));
    }
    case 'plan.apply':return this.atomic(()=>{

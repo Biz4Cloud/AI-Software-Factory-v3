@@ -38,7 +38,7 @@ test('structured draft imports in dependency order, validates edited profile and
  }finally{db.close();}
 });
 test('failed import rolls back prior writes; raw source is read-only planning context and explicit proposal apply preserves existing draft',()=>{
- const {db,domain,scheduler,cmd}=setup();
+ const {db,domain,scheduler,plan,cmd}=setup();
  try{
   assert.throws(()=>cmd('import',{id:'bad',title:'Bad',sourceRef:'source',phases:[{id:'x',title:'X'}],tasks:[task('valid'),task('bad-task',['absent'])]}),/dependency cycle/);
   assert.equal(domain.list('workflow').length,0);assert.equal(domain.list('phase').length,0);assert.equal(domain.list('task').length,0);
@@ -49,6 +49,9 @@ test('failed import rolls back prior writes; raw source is read-only planning co
   assert.deepEqual(scheduler.intent(queued).writes,[]);
   assert.throws(()=>cmd('prepare',{id:'p'}),/Settle/);
   const [running]=scheduler.schedule();assert.equal(running.id,queued.id);
+  // The dry run reports what apply would refuse and never changes the draft.
+  for(const [patch,reason] of [[{executionMode:'parallel'},/executionMode must be one of/],[{requiredDelivery:'commit'},/requiredDelivery must be boolean/],[{primaryAgent:'nobody'},/Unknown profile/]])assert.throws(()=>plan.checkProposal('p',{tasks:[task('root',[],patch)]}),reason);
+  plan.checkProposal('p',{tasks:[task('root')]});assert.equal(domain.list('task').length,0);
   const proposal=scheduler.report(running,'propose_work',{proposal:{tasks:[task('root')]},reason:'Proposed outline'});
   assert.throws(()=>cmd('apply',{id:'p',proposalId:proposal.id}),/Settle/);
   scheduler.settle(running.id,'SUCCEEDED');

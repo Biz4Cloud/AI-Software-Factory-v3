@@ -93,3 +93,28 @@ test('targeted failed-helper retry preserves requester and scope, then resumes a
   assert.equal(s.intent(resumed).continuation.assistance[0].content.result,'Build fixed');
  }finally{db.close();}
 });
+test('a review that cannot approve the captured candidate is refused at call time, and a verification without a result is visible',async()=>{
+ const {db,d,s,task,activate}=setup();
+ task('a','src');activate();
+ const [work]=s.schedule();s.report(work,'submit',{outcome:'Done',checks:[{criterionId:'a',result:'PASS'}]});s.settle(work.id,'SUCCEEDED');
+ const submissionId=d.get('task','a').submissionId;d.execute('task.candidate',{id:'a',submissionId,candidateDigest:'digest-1'});
+ const [review]=s.schedule();assert.equal(review.kind,'verification');
+ const mcp=new TaskMcp(s),token=mcp.issueCredential(review.id,60_000),server=createServer((req,res)=>void mcp.handle(req,res));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const client=new Client({name:'review-test',version:'1.0.0'}),call=async(name,args)=>{const r=await client.callTool({name,arguments:args});return r.isError?r.content[0].text:'';};
+ try{
+  await client.connect(new StreamableHTTPClientTransport(new URL('http://127.0.0.1:'+server.address().port+'/mcp'),{requestInit:{headers:{authorization:'Bearer '+token}}}));
+  const good={submissionId,result:'PASS',candidateDigest:'digest-1',commitMessage:'Deliver a'};
+  assert.match(await call('submit_review',{...good,candidateDigest:undefined}),/candidateDigest/);
+  assert.match(await call('submit_review',{...good,commitMessage:undefined}),/commitMessage/);
+  assert.match(await call('submit_review',{...good,submissionId:'old'}),/current submission/);
+  assert.match(await call('submit_check',{submissionId,criterionId:'zz',result:'PASS'}),/Unknown criterionId/);
+  assert(!s.reports(review.id).some(r=>['review','check'].includes(r.action)));
+  assert.equal(await call('submit_review',good),'');
+  assert.notEqual(s.taskWaiting(d.get('task','a')).state,'BLOCKED');
+  // The session ends without a usable review.
+  db.prepare("DELETE FROM scheduler_reports WHERE id=?").run(s.reports(review.id).find(r=>r.action==='review').id);
+  s.settle(review.id,'SUCCEEDED');
+  const waiting=s.taskWaiting(d.get('task','a'));assert.equal(waiting.state,'BLOCKED');assert(waiting.reasons.some(r=>r.code==='VERIFICATION_INCOMPLETE'));
+ }finally{await client.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));db.close();}
+});

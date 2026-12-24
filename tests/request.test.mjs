@@ -18,11 +18,13 @@ function setup(policy={}){
 }
 
 test('investigation reports and redirected options persist; selected current proposal alone creates approved tasks',()=>{
- const {db,domain,scheduler,requests,command,create,proposal}=setup();
+ const {db,domain,scheduler,requests,command,create,task,proposal}=setup();
  try{
   create();command('start',{id:'r'});const [a]=scheduler.schedule();
   assert.equal(a.kind,'investigation');assert.equal(a.taskId,undefined);assert.deepEqual(scheduler.intent(a).writes,[]);
   scheduler.report(a,'report_progress',{message:'Observed large result projection',evidence:{observed:['projection size'],hypotheses:['query shape']}});
+  assert.throws(()=>requests.checkProposal('r',proposal([{...task(),humanAcceptance:'no'}])),/humanAcceptance must be boolean/);
+  requests.checkProposal('r',proposal());assert.equal(domain.list('task').length,0);
   const old=scheduler.report(a,'propose_work',{proposal:proposal(),reason:'Initial proposal'});
   command('discuss',{id:'r',content:'Do not add index; examine projection',rejectedAlternatives:['Add index']});
   assert.equal(domain.list('task').length,0);assert.throws(()=>command('authorize',{id:'r',proposalId:old.id}),/Settle/);

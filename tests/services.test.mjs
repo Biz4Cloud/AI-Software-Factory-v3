@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { PreparedServices } from '../dist/project/services.js';
+import { PreparedServices, bridgeEndpoint } from '../dist/project/services.js';
 
 test('consumer resolves host environment credential references and reports missing values without exposing secrets', async () => {
   const name = 'FACTORY_TEST_PREPARED_CREDENTIAL';
@@ -47,10 +47,20 @@ test('connectivity checks actual consumer TCP connection, not service internals'
     const result=await resolver.connectivity(service,1000);
     assert.equal(result.status,'PASS');
     assert.equal(result.serviceId,service.id);
+    // The container name for the host is the host itself when checked from the host.
+    assert.equal((await resolver.connectivity({...service,endpoint:'tcp://host.docker.internal:'+port},1000)).status,'PASS');
   } finally {
     await new Promise(resolve=>listener.close(resolve));
   }
   const unavailable=await resolver.connectivity(service,1000);
   assert.equal(unavailable.status,'BLOCKED');
   assert.match(unavailable.reason,/connection failed/);
+});
+
+test('bridge workers receive the host name for loopback endpoints only', () => {
+  assert.equal(bridgeEndpoint('mysql://localhost:3306'),'mysql://host.docker.internal:3306');
+  assert.equal(bridgeEndpoint('redis://127.0.0.1:6379/0'),'redis://host.docker.internal:6379/0');
+  assert.equal(bridgeEndpoint('http://[::1]:80'),'http://host.docker.internal:80');
+  assert.equal(bridgeEndpoint('localhost:5432'),'host.docker.internal:5432');
+  for(const other of ['mysql://db.example:3306','http://localhost.example:80','tcp://10.0.0.5:1'])assert.equal(bridgeEndpoint(other),other);
 });

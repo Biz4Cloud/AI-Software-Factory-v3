@@ -282,7 +282,7 @@ export async function serve(home: string): Promise<Engine> {
     external=new ExternalIntegration(domain,project,scheduler);
     plans=new PlanWorkflow(domain,project,scheduler);
     requests=new WorkRequests(domain,scheduler);
-    mcp=new TaskMcp(scheduler,external);
+    mcp=new TaskMcp(scheduler,external,(a,proposal)=>{if(a.kind==='planning')plans!.checkProposal(a.workflowId,proposal);else if(a.kind==='investigation')requests!.checkProposal(a.workflowId,proposal);});
     supervisor=new ProcessSupervisor(store.db);
     reports=new Reports(domain,supervisor,external.jobs);
     runner=new ClaudeHostRunner(supervisor,project,mcp,{dataHome:home,mcpUrl:'http://127.0.0.1:'+address.port+'/mcp'});

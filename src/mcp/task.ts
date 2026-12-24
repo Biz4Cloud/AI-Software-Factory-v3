@@ -3,7 +3,7 @@ import type { IncomingMessage,ServerResponse } from 'node:http';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema,ListToolsRequestSchema,type Tool } from '@modelcontextprotocol/sdk/types.js';
-import { type Attempt,type Task } from '../domain/index.js';
+import { type Attempt,type Submission,type Task } from '../domain/index.js';
 import { Scheduler } from '../engine/scheduler.js';
 import type { ExternalIntegration } from '../engine/external.js';
 
@@ -45,7 +45,7 @@ const permitted=(name:string,a:Attempt)=>name.startsWith('external_')?!!a.taskId
 const fail=(res:ServerResponse,status:number,message:string)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({jsonrpc:'2.0',id:null,error:{code:-32000,message}}));};
 export class TaskMcp{
  private credentials=new Map<string,{attemptId:string;expiresAt:number}>();
- constructor(readonly scheduler:Scheduler,readonly external?:ExternalIntegration){}
+ constructor(readonly scheduler:Scheduler,readonly external?:ExternalIntegration,readonly checkProposal?:(a:Attempt,proposal:unknown)=>void){}
  /** Server-owned session secrets are never stored in task definitions or reported as evidence. */
  issueCredential(attemptId:string,ttlMs:number):string{
   const a=this.scheduler.domain.get<Attempt>('attempt',attemptId);
@@ -62,6 +62,12 @@ export class TaskMcp{
   if(a.status!=='RUNNING'){this.revoke(a.id);return;}
   return a;
  }
+ /** Refuse evidence that the domain would reject after the session, while the agent can still correct it. */
+ private currentSubmission(task:Task,p:Obj):Submission{
+  if(!task.submissionId||p.submissionId!==task.submissionId)throw Error('submissionId must be the current submission: '+(task.submissionId??'none'));
+  return this.scheduler.domain.get<Submission>('submission',task.submissionId);
+ }
+ private knownCriterion(task:Task,id:unknown){if(!task.acceptanceCriteria.some(c=>c.id===id))throw Error('Unknown criterionId '+String(id)+'; use one of '+task.acceptanceCriteria.map(c=>c.id).join(', '));}
  private call(a:Attempt,name:string,p:Obj){
   // Re-read identity immediately before mutation, including after HTTP request-body handling.
   a=this.scheduler.domain.get<Attempt>('attempt',a.id);
@@ -86,15 +92,22 @@ export class TaskMcp{
    case 'request_decision':return d.execute('decision.create',{workflowId:a.workflowId,taskId:a.taskId,question:p.question,options:p.options,recommendation:p.recommendation,evidence:p.evidence});
    case 'report_blocker':return this.scheduler.issue(a,p);
    case 'resolve_issue':return this.scheduler.resolveIssue(a,p);
-   case 'report_progress':case 'report_continuation':case 'report_assistance_result':case 'propose_work':return this.scheduler.report(a,name,p);
+   // An unusable proposal is refused while the agent can still correct it; nothing is applied or approved here.
+   case 'propose_work':this.checkProposal?.(a,p.proposal);return this.scheduler.report(a,name,p);
+   case 'report_progress':case 'report_continuation':case 'report_assistance_result':return this.scheduler.report(a,name,p);
    case 'submit_candidate':{
     if(this.external?.waiting(a.taskId!).length)throw Error('Resolve external operations before submission; checkpoint continuation while waiting');
     if(this.scheduler.blockingIssues(d.get<Task>('task',a.taskId!)).length)throw Error('Resolve applicable semantic blockers before submission');
     if(d.list<Attempt>('attempt',{taskId:a.taskId}).some(x=>x.id!==a.id&&['QUEUED','RUNNING'].includes(x.status)))throw Error('Settle contributing attempts before submission');
+    for(const check of (p.checks??[]) as Obj[])this.knownCriterion(d.get<Task>('task',a.taskId!),check.criterionId);
     return this.scheduler.report(a,'submit',p);
    }
-   case 'submit_review':{const task=d.get<Task>('task',a.taskId!);if(task.requiredDelivery&&this.scheduler.project.getProfile(a.profileId).role!=='code-review')throw Error('Source candidate approval requires independent Code Review profile');return this.scheduler.report(a,'review',p);}
-   case 'submit_check':return this.scheduler.report(a,'check',p);
+   case 'submit_review':{const task=d.get<Task>('task',a.taskId!);if(task.requiredDelivery&&this.scheduler.project.getProfile(a.profileId).role!=='code-review')throw Error('Source candidate approval requires independent Code Review profile');
+    const sub=this.currentSubmission(task,p);
+    if(sub.candidateDigest&&p.candidateDigest!==sub.candidateDigest)throw Error('candidateDigest must be the exact digest of the candidate you reviewed; copy it from the current submission in read_work');
+    if(sub.candidateDigest&&p.result==='PASS'&&!p.commitMessage)throw Error('commitMessage is required to approve a source candidate');
+    return this.scheduler.report(a,'review',p);}
+   case 'submit_check':{const task=d.get<Task>('task',a.taskId!);this.currentSubmission(task,p);this.knownCriterion(task,p.criterionId);return this.scheduler.report(a,'check',p);}
    default:throw Error('Unknown Task MCP operation');
   }
  }

@@ -9,6 +9,7 @@ import type { TaskMcp } from '../mcp/task.js';
 import type { Scheduler } from '../engine/scheduler.js';
 import { ProcessSupervisor,type ManagedProcess,type ProcessResult } from './process.js';
 import { selectEnvironment } from './host.js';
+import { bridgeEndpoint } from '../project/services.js';
 
 const exec=promisify(execFile);
 const text=(x:unknown)=>typeof x==='string'?x:undefined;
@@ -183,8 +184,8 @@ export class DockerWorkerRunner {
   const preview=this.project.preview(profile.id,task?{taskId:task.id,title:task.title,description:task.description,references:task.references,attemptId:a.id}:{attemptId:a.id});
   const intent=this.mcp.scheduler.intent(a),continuation=intent.continuation;
   const workflow={id:w.id,type:w.type,title:w.title,description:w.description};
-  const input={protocol:{attemptId:a.id,workflowId:a.workflowId,taskId:a.taskId,kind:a.kind,instructions:'Read assigned work using factory-task MCP. Repository paths inside worker are in project.repositories below; MCP may show host paths, use /workspace/<repoId>. Record structured results there.'},
-   project:{id:config.id,name:config.name,repositories:layout.repositories,services:config.services,language:config.language,environment:config.execution.environment},
+  const input={protocol:{attemptId:a.id,workflowId:a.workflowId,taskId:a.taskId,kind:a.kind,instructions:'Read assigned work using factory-task MCP. Repository paths inside worker are in project.repositories below; MCP may show host paths, use /workspace/<repoId>. Service endpoints in project.services below are the addresses reachable from this worker; MCP may show host addresses. Record structured results there.'},
+   project:{id:config.id,name:config.name,repositories:layout.repositories,services:cap.route==='bridge'?config.services.map(s=>({...s,endpoint:bridgeEndpoint(s.endpoint)})):config.services,language:config.language,environment:config.execution.environment},
    workflow,task,intent,skills:preview.skills,context:launch.context??continuation??intent.context};
   const materialTask=task?Object.fromEntries(Object.entries(task).filter(([key])=>!['status','approved','startedAt','completedAt','submissionId','ownerAcceptedSubmissionId','createdAt','updatedAt'].includes(key))):undefined;
   const resumeIdentity=JSON.stringify({profile,workflow,task:materialTask,repositories:config.repositories,services:config.services,language:config.language,environment:config.execution.environment,policy:config.policy,imageId:cap.imageId});

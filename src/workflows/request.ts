@@ -54,13 +54,32 @@ export class WorkRequests {
   });
   return {solution:text(p.solution,'solution'),expectedOutcome:text(p.expectedOutcome,'expectedOutcome'),constraints:strings(p.constraints,'constraints'),rejectedAlternatives:strings(p.rejectedAlternatives,'rejectedAlternatives'),risks:strings(p.risks,'risks'),tasks};
  }
+ private createTasks(workflowId:string,approved:RequestProposal){
+  const requireAcceptance=this.scheduler.project.get().policy.requireOwnerAcceptance;
+  const definitions=approved.tasks.map(t=>({...t,id:optional(t.id,'task id')??randomUUID(),workflowId,phaseId:undefined,parentId:undefined,...(requireAcceptance?{humanAcceptance:true}:{})}));
+  if(new Set(definitions.map(t=>t.id)).size!==definitions.length)throw Error('Duplicate solution task ID');
+  for(const t of definitions)if(strings((t as Obj).dependencies,'dependencies').some(dep=>!definitions.some(x=>x.id===dep)))throw Error('Solution dependencies must be included in the authorized request');
+  const remaining=[...definitions];
+  while(remaining.length){
+   const index=remaining.findIndex(t=>strings((t as Obj).dependencies,'dependencies').every(dep=>!remaining.some(x=>x.id===dep)));
+   if(index<0)throw Error('Solution tasks contain dependency cycle');
+   const [t]=remaining.splice(index,1);this.domain.execute('task.create',t);
+  }
+  return definitions;
+ }
+ /** Dry run of request.authorize: throws the reason a proposal could not be authorized and always leaves the request unchanged. */
+ checkProposal(workflowId:string,proposal:unknown):void{
+  const checked=this.proposal(proposal);
+  this.domain.db.exec('BEGIN IMMEDIATE');
+  try{this.createTasks(workflowId,checked);}finally{this.domain.db.exec('ROLLBACK');}
+ }
  private queue(id:string,profileId?:string,repeat=false):Attempt|undefined{
   const w=this.request(id,true);if(w.status!=='ACTIVE'||this.tasks(id).some(t=>t.approved))return;
   const previous=this.investigations(id);if(this.attempts(id).some(live))return;
   const direction=this.direction(id);const directionId=direction?.id;
   if(!repeat&&previous.some(a=>(a.details as Obj|undefined)?.directionId===directionId))return;
   const reports=this.reports(id).filter(r=>['report_progress','propose_work'].includes(r.action));
-  const context={instruction:'Investigate read-only. Preserve evidence, facts, hypotheses, alternatives and owner direction. Do not change source. Report findings using report_progress. When proposing a correction, use propose_work with proposal {solution, expectedOutcome, constraints, rejectedAlternatives, risks, tasks:[{id,title,description,scope:{writes:[{repoId,path}],resources:[]},deliverables,acceptanceCriteria:[{id,description}],dependencies,executionMode:DIRECT,primaryAgent,contributingAgents,references,outOfScope,reviewRequirements,humanAcceptance,hostWorkAuthorized}]}; proposal is not implementation authority. Do not create tasks or request implementation authorization through another mechanism.',request:w.description,conversation:this.conversation(id),priorFindings:reports,ownerDecisions:this.domain.execute('decision.list',{workflowId:id})};
+  const context={instruction:'Investigate read-only. Preserve evidence, facts, hypotheses, alternatives and owner direction. Do not change source. Report findings using report_progress. When proposing a correction, use propose_work with proposal {solution, expectedOutcome, constraints, rejectedAlternatives, risks, tasks:[{id,title,description,scope:{writes:[{repoId,path}],resources:[]},deliverables,acceptanceCriteria:[{id,description}],dependencies,executionMode:DIRECT,primaryAgent,contributingAgents,references,outOfScope,reviewRequirements,humanAcceptance,hostWorkAuthorized}]}. executionMode is DIRECT; humanAcceptance and hostWorkAuthorized are booleans; primaryAgent and contributingAgents are profile ids. An invalid proposal is refused with its reason: correct it and submit again. A proposal is not implementation authority. Do not create tasks or request implementation authorization through another mechanism.',request:w.description,conversation:this.conversation(id),priorFindings:reports,ownerDecisions:this.domain.execute('decision.list',{workflowId:id})};
   const chosen=this.profile(profileId??(direction?optional(evidence(direction).profileId,'profileId'):undefined));
   return this.scheduler.queue({workflowId:id,kind:'investigation',profileId:chosen,details:{directionId,context},intent:{writes:[],resources:[],context}});
  }
@@ -130,16 +149,7 @@ export class WorkRequests {
     }
     const rejected=[...new Set([...proposal.rejectedAlternatives,...this.conversation(w.id).flatMap(c=>strings(evidence(c).rejectedAlternatives,'rejectedAlternatives'))])];
     const approved={...proposal,rejectedAlternatives:rejected};
-    const requireAcceptance=this.scheduler.project.get().policy.requireOwnerAcceptance;
-    const definitions=approved.tasks.map(t=>({...t,id:optional(t.id,'task id')??randomUUID(),workflowId:w.id,phaseId:undefined,parentId:undefined,...(requireAcceptance?{humanAcceptance:true}:{})}));
-    if(new Set(definitions.map(t=>t.id)).size!==definitions.length)throw Error('Duplicate solution task ID');
-    for(const t of definitions)if(strings((t as Obj).dependencies,'dependencies').some(dep=>!definitions.some(x=>x.id===dep)))throw Error('Solution dependencies must be included in the authorized request');
-    const remaining=[...definitions];
-    while(remaining.length){
-     const index=remaining.findIndex(t=>strings((t as Obj).dependencies,'dependencies').every(dep=>!remaining.some(x=>x.id===dep)));
-     if(index<0)throw Error('Solution tasks contain dependency cycle');
-     const [t]=remaining.splice(index,1);this.domain.execute('task.create',t);
-    }
+    const definitions=this.createTasks(w.id,approved);
     this.domain.execute('workflow.conversation',{id:w.id,role:'OWNER',content:'Implementation explicitly authorized: '+approved.solution,evidence:{kind:'authorization',proposalId,proposal:approved,taskIds:definitions.map(t=>t.id)}});
     this.domain.execute('workflow.approve',{id:w.id,taskIds:definitions.map(t=>t.id),authorization:{proposalId,solution:approved.solution,expectedOutcome:approved.expectedOutcome,constraints:approved.constraints,rejectedAlternatives:rejected},start:p.start??true});
     return this.get(w.id);
