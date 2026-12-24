@@ -1,0 +1,23 @@
+name: Suggest an improvement
+description: Propose a new feature or a change in behavior
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is difficult today?
+      description: Describe the situation, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like instead?
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Your help
+      options:
+        - label: I would like to work on this myself

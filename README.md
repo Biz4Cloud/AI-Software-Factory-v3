@@ -1,44 +1,50 @@
 # AI Software Factory
 
-AI Software Factory is a local-first system for turning prepared software projects into working, verified software through coordinated AI agents.
+Give Factory a problem or a task plan. AI agents write the code in containers on your own computer, a second agent reviews every change, and the result arrives as a commit in your Git repository. You approve the work and follow it in VS Code.
 
-Target initial engine release: `0.3.0`.
+![Factory in VS Code while an agent works on a task](docs/images/install/overview-working.png)
 
-The project begins with a clean implementation and has no legacy migration or backward-compatibility obligation. Development follows the approved implementation plan; release acceptance is tracked separately.
+> [!NOTE]
+> Factory 0.3.0 is an early version. It has been used for real work only on Windows 11. Linux is partly tested and macOS has not been tried; [help is welcome](CONTRIBUTING.md#where-help-is-wanted).
+
+## What it does
+
+- **Work requests:** describe a problem. An agent investigates it and proposes a solution. Code changes only after you authorize it.
+- **Task plans:** import a larger plan. Factory runs independent tasks at the same time and waits where one depends on another.
+- **Independent review:** an agent that did not write the change checks it before it is committed.
+- **Local:** the engine, its history and your code stay on your computer. The agents use Claude, so what they read and write is sent to Anthropic's service under your own account.
+
+You need Node.js 24, Git, Docker, VS Code and Claude Code with a Claude subscription.
 
 ## Install
 
 Follow the installation guide, with screenshots: [English](docs/InstallationGuide.md) or [Turkish](docs/InstallationGuide.tr.md).
 
-## Product definition
+## Contribute
 
-- [Manifesto](docs/Manifesto.md) — purpose, scope, responsibility boundaries and design principles.
-- [Architecture](docs/Architecture.md) — approved component boundaries and technology choices.
-- [Task Model](docs/TaskModel.md) — approved work, agent collaboration, lifecycle, dependency and acceptance rules.
-- [Execution Model](docs/ExecutionModel.md) — approved runtime, session, collaborative execution, workspace and recovery rules.
-- [Operator Experience](docs/OperatorExperience.md) — approved VS Code screens, wireframes, CLI and reports.
-- [Task Plan](docs/TaskPlan.md) — approved autonomous v0.3.0 development deliverables and acceptance checks.
-- [Platform Support Plan](docs/PlatformSupportPlan.md) — proposed tasks for Linux, Windows 11 and macOS host and Docker worker execution.
-
-The task model, execution model, operator experience and implementation plan follow the approved architecture. The existing Factory repository is a technical reference, not an inherited implementation.
-
-## Development
-
-Use Node.js 24.x (tested with 24.24.0), npm and a prepared local environment.
+Building and testing need only Node.js 24 and Git. No Claude subscription and no Docker:
 
 ```sh
 npm ci
-npm run build
 npm test
-node dist/cli/main.js runtime start --data-home /path/to/factory-data
-node dist/cli/main.js runtime status --data-home /path/to/factory-data
-node dist/cli/main.js runtime stop --data-home /path/to/factory-data
 ```
 
-The data home must be outside project repositories. The engine package includes [the worker Dockerfile and local build instructions](worker/README.md); no prebuilt worker image or Compose stack is required.
+[CONTRIBUTING](CONTRIBUTING.md) explains the rest and lists good places to start. Please report security problems [privately](SECURITY.md).
 
-See [Operations](docs/Operations.md) for packaging, setup and usage, and [Implementation status](docs/ImplementationStatus.md) for actual verification and limitations.
+## Documentation
+
+| Document | Read it to learn |
+| --- | --- |
+| [Operations](docs/Operations.md) | How to configure and use Factory every day |
+| [Implementation status](docs/ImplementationStatus.md) | What has really been tested, and known limitations |
+| [Manifesto](docs/Manifesto.md) | What the project is for and what it leaves out |
+| [Architecture](docs/Architecture.md) | The parts and the technology choices |
+| [Task model](docs/TaskModel.md) | How work is approved, divided, reviewed and accepted |
+| [Execution model](docs/ExecutionModel.md) | How agents run, stop and recover |
+| [Operator experience](docs/OperatorExperience.md) | The VS Code screens, CLI and reports |
+| [Platform support plan](docs/PlatformSupportPlan.md) | Linux, Windows and macOS work |
+| [Task plan](docs/TaskPlan.md) | The deliverables of 0.3.0 |
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Factory is an independent project and is not affiliated with Anthropic.

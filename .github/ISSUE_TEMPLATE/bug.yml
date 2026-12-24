@@ -1,0 +1,43 @@
+name: Something does not work
+description: Report an error or unexpected behavior
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: The installation guide explains the [common errors](https://github.com/Biz4Cloud/AI-Software-Factory-v3/blob/main/docs/InstallationGuide.md#problems). Remove tokens, names and private code from everything you paste.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it
+      placeholder: |
+        1. Open Settings, Execution
+        2. …
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Operating system
+      options: [Windows 11, Linux, macOS]
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `factory version`, `node --version`, `claude --version` and `docker --version`
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error message or log
+      description: On the Agents & Logs page you can open the log of a run.
+      render: text
