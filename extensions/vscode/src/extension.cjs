@@ -40,7 +40,8 @@ function activate(context){
   shown={type:'body',view,body,text:lastRefresh};resend=false;main.post({...shown,auto});
  }
  function showSide(){
-  const body=navigation.render({...state,view:panel?state.view==='task'?'plan':state.view:undefined,busy});
+  const o=state.overview,origin=o?.workflow?.type==='REQUEST'&&o.tasks.some(t=>t.id===state.taskId)?'requests':'plan';
+  const body=navigation.render({...state,view:panel?state.view==='task'?origin:state.view:undefined,busy});
   if(body===sideShown?.body)return;
   sideShown={type:'body',view:'navigation',body};side.post(sideShown);
  }

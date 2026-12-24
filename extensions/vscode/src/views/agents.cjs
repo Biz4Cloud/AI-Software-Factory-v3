@@ -1,6 +1,7 @@
 const {esc,icon,table,form,field,tag,details,json,duration,heading}=require('../core.cjs');
 const {act,press,card,banner,page,muted,note,facts,open,reasons,chips,when}=require('../ui/parts.cjs');
 const words=require('../ui/words.cjs');
+const {readable}=require('../ui/log.cjs');
 const isSlot=a=>!['planning','coordination'].includes(a.kind);
 const LIMIT=200,filters=['All','Running','Queued','Succeeded','Failed','Cancelled'];
 const second=at=>at?new Date(at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'';
@@ -23,9 +24,10 @@ async function render(ctx){
  if(selected){
   const p=byId.get(selected.id),c=byContainer.get(selected.id),who=agent(selected),s=selected.status;
   const [reports,logs]=await Promise.all([ctx.command('scheduler.reports',{attemptId:selected.id}),ctx.command('session.logs',{id:selected.id})]);
+  const raw=ctx.state.rawLog===selected.id,shown=raw?logs.map((l,i)=>({key:'raw '+(l.seq??i),at:l.at,text:l.line,tone:l.stream==='stderr'?'wait':''})):readable(logs);
   const said=reports.filter(r=>r.content?.message).at(-1),reason=selected.reason||p?.reason||c?.reason;
   html+=card(work(selected)+', '+who.name,(s==='QUEUED'&&waiting.get(selected.id)?.length?'<p>'+reasons(waiting.get(selected.id),titles)+'</p>':reason?'<p>'+esc(reason)+'</p>':'')+(said?'<p class="pre">'+esc(said.content.message)+'</p>':'')+
-   (logs.length?'<ol class="log" data-follow tabindex="0" aria-label="Log">'+logs.map(l=>'<li data-key="'+esc(l.seq??l.at+l.line)+'"'+(l.stream==='stderr'?' class="stderr"':'')+'><time>'+esc(second(l.at))+'</time><span>'+esc(l.line)+'</span></li>').join('')+'</ol>':note(s==='QUEUED'?'The log appears when the run starts.':'No output was recorded.'))+
+   (logs.length?'<ol class="log" data-follow tabindex="0" aria-label="Log">'+shown.map(l=>'<li data-key="'+esc(l.key)+'"><time>'+esc(second(l.at))+'</time><span'+(l.tone?' class="'+(l.tone==='muted'?'muted':'on-'+l.tone)+'"':'')+'>'+esc(l.text)+'</span></li>').join('')+'</ol><p>'+act(raw?'Show the readable log':'Show the raw output',open('agents',{rawLog:raw?'':selected.id}),{kind:'link'})+'</p>':note(s==='QUEUED'?'The log appears when the run starts.':'No output was recorded.'))+
    (s==='QUEUED'?form({action:'cancelQueued',id:selected.id},field('Why should this run not start?','reason'),'Cancel this run'):'')+
    (['FAILED','CANCELLED'].includes(s)&&['implementation','verification','assistance'].includes(selected.kind)?form({action:'retryAttempt',id:selected.id},field('Why should it run again?','reason'),'Run again'):'')+
    details('Times and identity',facts([['Kind',esc(words.kind(selected.kind))],['Model',esc(who.model||'Not recorded')],['Queued',esc(when(selected.createdAt))],['Started',esc(when(selected.startedAt)||'Not started')],['Ended',esc(when(selected.endedAt)||(selected.startedAt?'Still running':'Not started'))],['Last activity',esc(when(p?.lastActivityAt)||'Not recorded')],['Last output',esc(when(p?.lastOutputAt)||'Not recorded')],['Run ID','<span class="mono">'+esc(selected.id)+'</span>']]),'times')+

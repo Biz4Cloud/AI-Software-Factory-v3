@@ -11,6 +11,8 @@ A single-project VS Code extension is the primary operator interface. It uses th
 - Follow VS Code theme, locale and accessibility conventions. UI localization is independent of project documentation/communication languages. Show the active project without a multi-project picker.
 - Ordinary operation requires no repeated permission dialogs. Explicit owner decisions remain necessary where the approved policy requires them. Emergency actions and destructive operations require a clear consequence/confirmation.
 - Wireframes below define information hierarchy and interaction, not final pixel-level visual design. Names and values are illustrative.
+- The owner approved the visual design on 2026-12-24. One colour stands for one work state on every page (queued, building, in review, delivered, waiting for the owner, blocked) and always comes with an icon and a word. Light, dark and high-contrast themes are supported; high contrast uses the colours of VS Code.
+- An automatic refresh changes only what differs. Open sections, the reading place, the selected tab, focus and unsaved edits stay as they are. Open sections, the Settings tab and the run filter are also kept when VS Code restarts.
 
 ## 2. Navigation and overview
 
@@ -33,7 +35,9 @@ Use one Factory Activity Bar entry, a concise status/navigation sidebar and a pr
                                     [New Work Request] [Open Task Plan]
 ```
 
-Overview is the default operational screen. Show only the authorized active workflow's task/phase progress; count top-level tasks once, subtasks separately. Future phases outside authorization are visible in plan detail, not included in current progress. Show next actionable decision or blocker even when no agents run. Differentiate runtime stopped/unreachable, workflow paused, waiting for owner, external job, dependency, capacity, reservation and failure. Show last meaningful event and when status was refreshed. A transient refresh failure retains prior data marked stale, never falsely shows zero active workers. Use structured health/diagnostic details on demand: engine version, liveness, MCP responsiveness, current process/container identities and relevant errors, without an LLM. Runtime start/stop/emergency controls appear in overview's runtime section; emergency controls are not the primary workflow action.
+The left menu shows live state: the runtime, a waiting question with its age, plan progress, waiting decisions and the agents working now. It stays correct while the main page is closed.
+
+Overview is the default operational screen. The active workflow is drawn as a production line with four stations: Queued, Building, In review and Delivered. Waiting questions and blocked tasks stand above it. Show only the authorized active workflow's task/phase progress; count top-level tasks once, subtasks separately. Future phases outside authorization are visible in plan detail, not included in current progress. Show next actionable decision or blocker even when no agents run. Differentiate runtime stopped/unreachable, workflow paused, waiting for owner, external job, dependency, capacity, reservation and failure. Show last meaningful event and when status was refreshed. A transient refresh failure retains prior data marked stale, never falsely shows zero active workers. Use structured health/diagnostic details on demand: engine version, liveness, MCP responsiveness, current process/container identities and relevant errors, without an LLM. Runtime start/stop/emergency controls appear in overview's runtime section; emergency controls are not the primary workflow action.
 
 ## 3. Task Plan Execution
 
@@ -82,7 +86,7 @@ Use the same task detail for either workflow. Separate the work definition from 
 ```text
  F0-T03 · Recipe API                     IN_REVIEW · 18m elapsed
  Primary: Backend                        Contributor: DevOps
- [Definition / Edit] [Activity] [Evidence] [Delivery]
+ [Evidence] [Definition] [Activity] [History]
  AC-01  PASS      CRUD behavior                 [Evidence]
  AC-02  PASS      Collection ownership          [Evidence]
  Review          Code Reviewer · reviewing     2m
@@ -90,6 +94,8 @@ Use the same task detail for either workflow. Separate the work definition from 
  Git             Review pending; no commit yet
  [View changed files] [Open related logs] [Request correction/review]
 ```
+
+A task opens with Evidence: criterion results, the submitted change with the diff of each file, the review and where the task stands. Definition holds the editable fields. Activity lists the runs and what the agents reported. History is the chronological record of owner actions, agent work and reviews, with earlier submissions. An approved definition is amended in the same form: the reason and the explicit authorization are given there.
 
 Expose all 14 task-definition fields with the same form for imported plan tasks, Work Request tasks and subtasks. Editable fields include title, description, references, scope, exclusions, deliverables, acceptance criteria, dependencies, execution mode, primary/contributing profiles, review requirements and human acceptance. Preserve the stable Task ID as the read-only identity after creation. Use clear Save/Cancel actions, validation feedback and the affected-work amendment behavior above. In the same detail view, expose actual participants, attempts, comments, issues, decisions, changed paths, submissions and criterion results as execution records, not editable definition fields; show separate task/subtask elapsed and attempt time. Failed checks, interrupted work and uncertain attribution are explicit. Link relevant diffs/logs and actual commit records per repository. Owner acceptance action appears only when required and the relevant evidence is available, on the task, phase or workflow detail as applicable; use the same acceptance operation, without adding synthetic tasks. Do not show fake success while delivery is pending.
 

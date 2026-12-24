@@ -16,7 +16,7 @@ function render({runtime,overview:o,problem,readAt,projectName,view,busy}){
  const waiting=[...(o?.decisions||[])].sort((a,b)=>a.createdAt.localeCompare(b.createdAt)),first=waiting[0];
  if(live&&first)html+='<div class="side-card wait" data-key="waiting"><strong>'+icon('hand')+'Waiting for you · '+esc(duration(first.createdAt).replace(/ \d+s$/,''))+'</strong><p>'+esc(first.question)+'</p>'+(waiting.length>1?'<p>'+(waiting.length-1)+' more '+(waiting.length===2?'question':'questions')+'</p>':'')+act('Answer',open('decisions'),{kind:'answer'})+'</div>';
  const w=o?.workflow,running=o?.running||[];
- const progress=w?w.progress.completed+'/'+w.progress.total:'';
+ const progress=w?.progress.total?w.progress.completed+'/'+w.progress.total:'';
  const badge={plan:w?.type==='PLAN'?progress:'',requests:w?.type==='REQUEST'?progress:'',decisions:waiting.length||'',agents:running.length||''};
  const spoken={plan:'tasks delivered',requests:'tasks delivered',decisions:'waiting',agents:'running'};
  const item=([id,text,color])=>'<button type="button" class="item" data-key="'+id+'" data-message="'+esc(JSON.stringify(open(id)))+'"'+(view===id?' aria-current="page"':'')+'><span class="tile small '+color+'">'+icon(id,17)+'</span><span class="grow">'+esc(text)+'</span>'+(badge[id]?'<span class="badge'+(id==='decisions'?' loud':'')+'" title="'+badge[id]+' '+spoken[id]+'">'+esc(badge[id])+'</span>':'')+'</button>';

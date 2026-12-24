@@ -36,6 +36,13 @@ test('runs: slots, counts, one opened run with its log and the actions its state
  assert.doesNotMatch(body,/retryAttempt|cancelQueued/);assert.match(await show('3'),/retryAttempt/);assert.match(await show('4'),/cancelQueued/);assert.doesNotMatch(await show(''),/session\.stop|data-follow/);
 });
 
+test('a recorded session reads as text; long, unknown and internal records never break it',()=>{
+ const {readable}=require('../src/ui/log.cjs');
+ const say=content=>JSON.stringify({type:'assistant',message:{content}}),got=content=>JSON.stringify({type:'user',message:{content}});
+ const lines=['plain',say([{type:'text',text:'I start'},{type:'thinking',thinking:'secret'}]),say([{type:'tool_use',id:'1',name:'Bash',input:{command:'npm test'}}]),got([{type:'tool_result',tool_use_id:'1',content:'pass 3'}]),say([{type:'tool_use',id:'2',name:'Read',input:{file_path:'/workspace/main/src/a.js'}}]),got([{type:'tool_result',tool_use_id:'2',content:'file text'}]),got([{type:'tool_result',tool_use_id:'9',is_error:true,content:[{type:'text',text:'No such file'}]}]),say([{type:'tool_use',id:'3',name:'mcp__factory-task__submit_review',input:{result:'PASS'}}]),JSON.stringify({type:'system',subtype:'init'}),'{"type":"user","mess','{"n":1}','null',JSON.stringify({type:'result',subtype:'success'})];
+ assert.deepEqual(readable(lines.map((line,seq)=>({seq,at:at(seq),stream:'stdout',line}))).map(x=>x.text),['plain','I start','$ npm test','pass 3','Read src/a.js','No such file','Submitted the review: PASS','{"n":1}','null','Finished']);
+});
+
 test('a report shows every measure, draws the timeline to scale and keeps the chosen period',async()=>{
  const metrics={elapsedMs:134000,agentSumMs:3723000,ownerWaitMs:null,pauseMs:0,ownerOnlyWaitMs:1,elapsedExcludingOwnerOnlyMs:1,preStartQueueMs:1,externalWaitMs:1,workerSumMs:1,workerWallMs:1,workerOverlapMs:1,workerPeak:2,failedAttempts:1,retryAttempts:4};
  const report={scope:{title:'Flow',status:'ACTIVE',startedAt:at(0)},window:{to:at(100)},metrics,rows:[{taskId:'t',title:'T',metrics}],attempts:[{id:'a',taskId:'t',kind:'planning',profileId:'dev',status:'SUCCEEDED',elapsedMs:5000,queueMs:3}],limitations:['Lower bound'],timeline:[{start:at(0),end:at(50),kind:'implementation',taskId:'t'},{start:at(50),end:at(100),kind:'owner-decision',taskId:'t'},{start:at(0),end:at(100),kind:'pause'}]};

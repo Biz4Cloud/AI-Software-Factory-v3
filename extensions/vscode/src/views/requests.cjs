@@ -12,7 +12,7 @@ function proposalCard(r,used,hasTasks,live){
  const p=r.content?.proposal||{},tasks=list(p.tasks).filter(t=>t&&typeof t==='object');
  const files=[...new Set(tasks.flatMap(t=>list(t.scope?.writes).map(w=>w?.path)).filter(Boolean))],resources=[...new Set(tasks.flatMap(t=>list(t.scope?.resources).map(say)))];
  const part=(title,items,show=x=>'<li>'+esc(say(x))+'</li>')=>items.length?'<h3>'+esc(title)+'</h3><ul>'+items.map(show).join('')+'</ul>':'';
- return '<section class="proposal" data-key="'+esc(r.id)+'"><div class="title"><span class="on-teal">'+(used?'Authorized solution':'Proposed solution')+'</span>'+muted(when(r.createdAt))+'</div><h2>'+esc(p.solution?say(p.solution):r.content?.reason||'Solution')+'</h2>'+(p.expectedOutcome?'<p>'+esc(say(p.expectedOutcome))+'</p>':'')+
+ return '<section class="proposal" data-key="'+esc(r.id)+'"><div class="title"><span class="on-teal">'+(used?'Authorized solution':'Proposed solution')+'</span>'+muted(when(r.createdAt))+'</div>'+(text=>text.length>110?'<p class="pre">'+esc(text)+'</p>':'<h2>'+esc(text)+'</h2>')(p.solution?say(p.solution):r.content?.reason||'Solution')+(p.expectedOutcome?'<p>'+esc(say(p.expectedOutcome))+'</p>':'')+
   part('Files it may change',files,x=>'<li>'+mono(x)+'</li>')+part('Resources it uses',resources)+(tasks.some(t=>t.hostWorkAuthorized)?'<p class="on-wait">Part of this work runs outside the container, on this computer.</p>':'')+
   part('Risks',list(p.risks))+part('Limits it keeps',list(p.constraints))+part('Not chosen',list(p.rejectedAlternatives))+
   (tasks.length?tasks.map((t,i)=>details(t.title||t.id||'Task '+(i+1),json(t),r.id+' '+i)).join(''):json(p))+

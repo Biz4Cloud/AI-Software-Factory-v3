@@ -32,7 +32,7 @@ ACCEPTED means every criterion in `TaskPlan.md` that applies to the task was obs
 | T12 — Work Request and decisions UI | ACCEPTED (Windows) | Through the UI: a real investigation was redirected, only the new proposal could be authorized, source stayed unchanged before that, and the task reached a reviewed commit. A genuine agent question was answered in Decisions and followed in the code. A direct correction and a findings-only closure also completed. **NOT RUN:** owner acceptance of a task, phase or workflow in the UI. |
 | T13 — Project settings and profiles UI | ACCEPTED (Windows) | Through the UI: a profile was created from a template, its model and prompt edited, previewed and observed in a later real session; capacity changed and an invalid value refused. An environment change was refused while work ran and applied only after pause, settlement and confirmed revalidation. Services and credential references were added, checked and services removed. |
 | T14 — Agents, logs and measured reports | ACCEPTED (Windows) | UI report matched the engine metrics of the real plan run (parallel overlap, pause, owner wait); comparison and JSON export worked. Session input and logs were inspected; a running worker was interrupted, its container removed, and a targeted retry finished the task. **NOT RUN:** a specialist-assistance interval in the UI report. |
-| T15 — Package and verify | ACCEPTED (Windows) | Engine tarball, worker image and VSIX built and installed; both journeys completed through VS Code. Latest regression: 52/52 engine and 4/4 extension checks on Windows; 51 engine checks passed and one Windows-only check was skipped in a Linux container. |
+| T15 — Package and verify | ACCEPTED (Windows) | Engine tarball, worker image and VSIX built and installed; both journeys completed through VS Code. Latest regression: 52/52 engine and 22/22 extension checks on Windows; 51 engine checks passed and one Windows-only check was skipped in a Linux container. |
 
 **v0.3.0 is accepted on Windows only.** Missing for the full release: live verification on Linux and macOS.
 
@@ -62,9 +62,16 @@ Elapsed time is not agent effort: A1 shows two agents overlapping (66.4 s of age
 - The extension's periodic refresh closed expanded sections, and clicks during a running command were ignored silently. Refreshes now replace only the content; a running command is shown, a view change is queued and any other click is reported as not applied.
 - The Windows `factory`/`claude` npm shims could not be started without a shell; the real executable is resolved.
 
-## Added for the extension redesign
+## Extension redesign
 
-Engine only, covered by the engine checks. The extension does not use them yet and no live agent session has exercised them.
+All pages and the left menu use the approved design. Verified on Windows in VS Code 1.151.1:
+
+- One Work Request ran through the new pages with real agents: created, investigated, authorized, built, reviewed and committed. During the live run the open log followed its end, an opened section stayed open and neither the run card nor the production line was redrawn.
+- Every page was opened with a sample engine in the dark, light and both high-contrast themes and at a page width of 380 px: no page scrolled sideways and no enabled text had a contrast below 4.5:1.
+- Every engine command the previous version used is still used.
+- **NOT RUN** with real agents in the new pages: a Task Plan from import to delivery, an owner question, interrupting and retrying a run, and a settings change that affects tasks. They are covered by checks and, except interrupting and retrying, were viewed with the sample engine.
+
+Engine additions the extension uses:
 
 - `delivery changes`: files and added/removed line counts of a task's submitted change; with `repoId` and `path`, the diff of one file (cut at 256 KiB).
 - Owner decisions: an option may be a label with a description, and `recommendedOption` must be one of the labels. Plain text options and existing records are unchanged.
