@@ -36,7 +36,7 @@ Factory bunların hiçbirini sizin yerinize kurmaz. Önce eksik olanları kurun,
 | [VS Code](https://code.visualstudio.com/download) | Factory’yi gösterir | Güncel bir sürüm ve `code` komutu |
 | [Claude Code](https://code.claude.com/docs/en/setup) | Ajanın kendisi | Kurulu ve oturumu açık; Claude aboneliği gerekir |
 
-Hazır paket yayımlanmadığı için GitHub’daki Factory kaynak deposuna erişiminiz de olmalı. Bu kılavuz kaynaktan kurar.
+Hazır paket yayımlanmadığı için bu kılavuz GitHub’daki kaynaktan kurar.
 
 Hepsini birden kontrol edin:
 
@@ -205,7 +205,7 @@ Yine `source` klasöründe:
 
 ```powershell
 cd extensions\vscode
-npx --yes @vscode/vsce package --skip-license --out ai-software-factory-0.3.0.vsix
+npx --yes @vscode/vsce package --out ai-software-factory-0.3.0.vsix
 code --install-extension ai-software-factory-0.3.0.vsix
 cd ..\..
 ```
@@ -395,7 +395,7 @@ npm run build
 npm pack
 npm install --global .\ai-software-factory-0.3.0.tgz
 cd extensions\vscode
-npx --yes @vscode/vsce package --skip-license --out ai-software-factory-0.3.0.vsix
+npx --yes @vscode/vsce package --out ai-software-factory-0.3.0.vsix
 code --install-extension ai-software-factory-0.3.0.vsix --force
 cd ..\..
 .\scripts\start-factory.ps1

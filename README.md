@@ -38,3 +38,7 @@ node dist/cli/main.js runtime stop --data-home /path/to/factory-data
 The data home must be outside project repositories. The engine package includes [the worker Dockerfile and local build instructions](worker/README.md); no prebuilt worker image or Compose stack is required.
 
 See [Operations](docs/Operations.md) for packaging, setup and usage, and [Implementation status](docs/ImplementationStatus.md) for actual verification and limitations.
+
+## License
+
+[MIT](LICENSE)

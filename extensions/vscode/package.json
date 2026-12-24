@@ -4,6 +4,11 @@
   "publisher": "Biz4Cloud",
   "description": "Operate the local, single-project AI Software Factory engine.",
   "version": "0.3.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Biz4Cloud/AI-Software-Factory-v3.git",
+    "directory": "extensions/vscode"
+  },
   "icon": "media/icon.png",
   "engines": {
     "vscode": "^1.90.0"
@@ -84,7 +89,7 @@
     "check": "node --check src/core.cjs && node --check src/git.cjs && node --check src/ui/icons.cjs && node --check src/ui/page.js && node --check src/ui/words.cjs && node --check src/ui/log.cjs && node --check src/ui/parts.cjs && node --check src/views/navigation.cjs && node --check src/extension.cjs && node --check src/views/agents.cjs && node --check src/views/decisions.cjs && node --check src/views/overview.cjs && node --check src/views/plan.cjs && node --check src/views/reports.cjs && node --check src/views/requests.cjs && node --check src/views/settings.cjs && node --check src/views/task.cjs",
     "test": "node --test tests/*.test.cjs"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/Biz4Cloud/AI-Software-Factory-v3.git",

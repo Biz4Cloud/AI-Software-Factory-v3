@@ -1,6 +1,11 @@
 {
   "name": "ai-software-factory",
   "version": "0.3.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Biz4Cloud/AI-Software-Factory-v3.git"
+  },
   "private": true,
   "type": "module",
   "engines": {

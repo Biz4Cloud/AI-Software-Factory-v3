@@ -36,7 +36,7 @@ Factory does not install any of these for you. Install what is missing first, th
 | [VS Code](https://code.visualstudio.com/download) | Shows Factory | A current version, with the `code` command |
 | [Claude Code](https://code.claude.com/docs/en/setup) | The agent itself | Installed and logged in, with a Claude subscription |
 
-You also need access to the Factory source repository on GitHub, because no ready-made package is published. This guide installs from source.
+No ready-made package is published, so this guide installs from the source on GitHub.
 
 Check everything at once:
 
@@ -205,7 +205,7 @@ Still in the `source` folder:
 
 ```powershell
 cd extensions\vscode
-npx --yes @vscode/vsce package --skip-license --out ai-software-factory-0.3.0.vsix
+npx --yes @vscode/vsce package --out ai-software-factory-0.3.0.vsix
 code --install-extension ai-software-factory-0.3.0.vsix
 cd ..\..
 ```
@@ -395,7 +395,7 @@ npm run build
 npm pack
 npm install --global .\ai-software-factory-0.3.0.tgz
 cd extensions\vscode
-npx --yes @vscode/vsce package --skip-license --out ai-software-factory-0.3.0.vsix
+npx --yes @vscode/vsce package --out ai-software-factory-0.3.0.vsix
 code --install-extension ai-software-factory-0.3.0.vsix --force
 cd ..\..
 .\scripts\start-factory.ps1
