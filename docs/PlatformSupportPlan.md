@@ -1,6 +1,6 @@
 # Platform support plan
 
-**Status:** Approved for implementation (PLT-01 → PLT-02 → PLT-03). Linux, Windows 11 and macOS are targeted host platforms. Worker containers remain Linux containers. The current architecture is not extended: no generic platform framework, native helper, new sandbox, Compose stack or additional security architecture. A remote Docker daemon is out of scope; the daemon must be local to the host that owns the project paths.
+**Status:** Implemented (PLT-01, PLT-02) and verified on Windows 11 with Docker Desktop; PLT-03 acceptance is recorded in [ImplementationStatus.md](ImplementationStatus.md), where native VS Code operation, Linux re-verification and macOS remain NOT RUN. Linux, Windows 11 and macOS are targeted host platforms. Worker containers remain Linux containers. The current architecture is not extended: no generic platform framework, native helper, new sandbox, Compose stack or additional security architecture. A remote Docker daemon is out of scope; the daemon must be local to the host that owns the project paths.
 
 ## 1. Targeted versus verified platforms
 

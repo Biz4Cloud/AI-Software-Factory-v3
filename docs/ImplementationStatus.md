@@ -2,24 +2,63 @@
 
 Target: v0.3.0. The approved design and task plan remain authoritative. This is the current implementation status, not a revision log.
 
-| Task | Status | Current evidence |
+## Verified platforms
+
+| Platform | Targeted | Verified with live providers |
 |---|---|---|
-| T01 — Runtime foundation | Accepted | Real Linux start/status/stop/restart, SQLite persistence and exclusive runtime ownership. `da0bb539` |
-| T02 — Task/workflow domain | Accepted | Independent review and six focused domain checks; actual runtime persistence. `4c26c415` |
-| T03 — Project configuration/profiles | Accepted | Independent review; three focused configuration and actual CLI/runtime checks, including explicit targeted revalidation. `e4b234a3` |
-| T04 — Scheduler/Task MCP | Accepted | Independent review; conflict/dependency/assistance checks, real official MCP SDK localhost calls and engine command boundary. `93bb6bb3` |
-| T05 — Claude Code host runner | Implemented, acceptance BLOCKED | Independent review; build and six affected checks passed (7.16 s, including actual OS subprocess supervision and actual localhost MCP). On Windows 11 with Docker Desktop: Claude Code 2.1.346 authenticated (max_20x); host process supervision blocked by platform guard (Linux POSIX process groups required). No authenticated agent session, real provider resume or model-mediated MCP call verified. `290806d0` |
-| T06 — Docker workers and recovery | Implemented, acceptance BLOCKED | Independent review; focused worker mapping, assistance/decision continuation and runtime restart checks passed. On Windows 11: Docker Desktop 29.9.3 available, factory-worker:0.3.0 image built successfully from worker/Dockerfile (Claude Code 2.1.346). Docker runner blocked by host-networking guard (Linux loopback networking required). Real container code change, model-mediated MCP and interruption/restart evidence pending. `82066c44` |
-| T07 — Source evidence and Git delivery | Implemented, acceptance BLOCKED | Actual Git repositories: explicit-path commit, independent review binding, stale candidate (including empty), preserved unrelated staging, partial multi-repo retry (including safe.bareRepository Windows fix) and production push block. 14 affected checks passed. Real Claude review of a worker change unavailable. `f55a9de1` |
-| T08 — Prepared services and external continuation | Implemented, acceptance BLOCKED | Independent integration review, real local TCP/consumer environment check and bounded local status-command fixture. Uncertain submission handling, credential diagnostics and checkpoint continuation verified with focused checks. Real authorized provider operation and prepared project service/credential consumer unavailable. `c3abf7a5` |
-| T09 — Task Plan Execution | Implemented, acceptance BLOCKED | Independent review; structured/raw import, atomic draft edits, selected scope approval, explicit start and plan progress. Three focused plan tests and real engine/CLI draft/import/start/pause/resume passed on Windows. Task field editing, agent profile assignment, scope approval, explicit start, scheduler eligibility/reasons, pause/resume, timing report verified via CLI against real engine. Actual planning/worker delivery unavailable (platform blocked). `30939635` |
-| T10 — Work Request | Implemented, acceptance BLOCKED | Independent review; investigation and redirection, explicit proposal authority, direct fix, no-task closure and single active workflow. Five affected checks plus actual CLI findings closure and approved-only direct fix passed. On Windows: Work Request creation, start, owner discuss/redirection, source-unchanged verification, single-active-workflow enforcement, findings-only close verified via real engine. Unauthorized-change block before proposal confirmed. Real Claude investigation and reviewed delivery unavailable (platform blocked). `fb75b519` |
-| T11 — Extension shell, overview and task plan | Implemented, acceptance BLOCKED | Independent logical review, structured CLI transport and task definition form checks passed. VS Code 1.151.1 available; extension v0.3.0 installed from VSIX (ai-software-factory-0.3.0.vsix, 32 KB). Real operator workflow through UI unavailable without Claude Code host session. `08ef5c5d` |
-| T12 — Work Request and decisions UI | Implemented, acceptance BLOCKED | Independent logical review; explicit proposal authority, direct correction, investigation redirection, findings-only closure, decision answer and evidence links. Syntax checks passed; extension installed in VS Code but real workflow through UI unavailable without Claude Code host session. `b299e915` |
-| T13 — Project settings and profiles UI | Implemented, acceptance BLOCKED | Independent schema and logical review. Repository/service/reference and profile settings, material revalidation, saved task/request context preview. Syntax and typecheck passed; extension installed; real profile-to-session verification unavailable without host session. `6d8e640a` |
-| T14 — Agents, logs and measured reports | Implemented, acceptance BLOCKED | Independent review; seven focused checks passed (19.62 s), including actual engine/CLI report retrieval, interval arithmetic and targeted helper retry. On Windows: plan workflow report (elapsed, queue time, pause, attempt details) verified via real engine. Active slot count and scheduling reasons verified via scheduler status. Real parallel provider workflows unavailable. `231a78d5` |
-| T15 — Package and verify | Implemented, partial acceptance | Integrated regression: 41/41 engine checks (7.95 s, Windows) and 2/2 extension command/form checks (0.08 s); all extension sources passed syntax checks. Engine npm tarball (ai-software-factory-0.3.0.tgz, 177.7 KB) generated and installed globally; `factory version` confirmed. Worker image (factory-worker:0.3.0, 1.25 GB) built from worker/Dockerfile on Docker Desktop 29.9.3. VSIX (ai-software-factory-0.3.0.vsix, 32 KB) packaged with @vscode/vsce 4.1.1 and installed in VS Code 1.151.1. Engine runtime starts/stops on Windows. Plan and Work Request CLI workflows verified via real engine. Claude Code authenticated (max_20x); host session and Docker worker execution blocked by platform (Linux only). Full operator journeys via VS Code UI and real agent sessions remain NOT RUN. `f798960` |
+| Windows 11 + Docker Desktop 29.9.3 | Yes | **Yes**: real Claude Code 2.1.346 host sessions, real Docker worker containers, both user journeys through the CLI against the real engine |
+| Linux + Docker Engine | Yes | Engine, domain, scheduler, MCP and POSIX process supervision checks from the earlier Linux run (T01–T04). **Not re-run** after the process-control refactor; no live Docker worker or Claude session |
+| macOS + Docker Desktop | Yes | **NOT RUN.** The `ps`-based process identity (only its output parser is checked), the Keychain lookup and the Docker Desktop route are implemented and logically reviewed only |
 
-All 15 implementation tasks have been implemented and independently reviewed; T01–T04 accepted, T05–T14 acceptance blocked, T15 partial (packaging and Windows CLI operations verified, host session and Docker worker execution blocked on this platform). Process supervision and Docker worker execution are verified on Linux only; the current host is Windows 11 with Docker Desktop.
+Results on one platform are not assumed for another. Test host: Node.js 24.24.0, npm 11.14.1, Git 2.54.0, VS Code 1.151.1.
 
-On Windows 11: Node.js 24.24.0, npm 11.14.1, Git 2.54.0, Docker Desktop 29.9.3, Claude Code 2.1.346 authenticated (max_20x), VS Code 1.151.1 available. Engine runs and CLI workflow operations verified. Linux-specific guards (process group supervision, Docker host networking) correctly block agent sessions; this is not a regression but a confirmed platform boundary. v0.3.0 release requires real agent session verification on a prepared Linux host.
+## Task acceptance
+
+ACCEPTED means every criterion in `TaskPlan.md` that applies to the task was observed in a real environment on the platform stated. CLI runs use the real engine and real providers.
+
+| Task | Status | Evidence |
+|---|---|---|
+| T01 — Runtime foundation | ACCEPTED (Linux) | Real Linux start/status/stop/restart, SQLite persistence, exclusive ownership. Engine also starts, serves and restarts on Windows. `da0bb539` |
+| T02 — Task/workflow domain | ACCEPTED (Linux) | Independent review, six focused domain checks, runtime persistence. `4c26c415` |
+| T03 — Project configuration/profiles | ACCEPTED (Linux) | Independent review, configuration and CLI/runtime checks. On Windows, profile model, prompt, skills and limits were edited, previewed and applied to later real sessions; a profile was created from a template. `e4b234a3` |
+| T04 — Scheduler/Task MCP | ACCEPTED (Linux) | Conflict/dependency/assistance checks and real MCP SDK localhost calls. Windows: real Claude sessions called the MCP. Tool schemas now validate `result` and `checks[]` at call time. `93bb6bb3`, `31a7d06` |
+| T05 — Claude Code host runner | ACCEPTED (Windows) | Real Claude Code host sessions (Planning and read-only Work Request investigation profiles) with real Task MCP calls; logs and results observed; owner redirection produced further read-only investigation attempts; operator interruption settled as CANCELLED; runtime stop during a live session settled as CANCELLED; process exit alone never completed a task. Process tree with a grandchild is terminated at the deadline and after a hard engine crash (recovery by recorded creation-time identity). **NOT RUN:** a Coordinator semantic-issue session and provider `--resume` (follow-ups ran as new attempts with context). `a82b8b2`, `e305ac8` |
+| T06 — Docker workers and recovery | ACCEPTED (Windows Docker Desktop) | Real worker containers from `factory-worker:0.3.0` ran Claude Code, called the host Task MCP through the verified route and changed source. Two independent tasks ran concurrently in two containers; a DevOps specialist assisted a development task and the primary resumed without coordinator intervention; capacity 1 allowed one container with a visible CAPACITY wait. The engine was killed while a container ran: recovery removed it (no orphan, no reservation left, partial source preserved) and a targeted retry finished the task. Default capacity 10 was not stressed. `31a7d06` |
+| T07 — Source evidence and Git delivery | ACCEPTED (Windows, local repository) | Real independent Code Review sessions approved exact candidates and commit messages; the engine committed only the intended paths for 10 delivered tasks. A rejected candidate (the task text contradicted its test) delivered nothing. Failed/partial delivery retry, stale candidates and the production-push block are covered by focused checks on local fixtures only; the fixture's `safe.bareRepository` setting is a test-helper fix and is not engine delivery evidence. **NOT RUN:** push to a real remote, review-driven correction cycle. |
+| T08 — Prepared services and external continuation | BLOCKED | No authorized real service, credential consumer or non-production external job is available. Focused checks (environment credential resolution, TCP connectivity, uncertain submission, checkpoint continuation) pass; they do not replace the real handshake and job. |
+| T09 — Task Plan Execution | ACCEPTED (Windows) | Raw-text plan imported, a real Planning session proposed two tasks, the owner applied and edited them, approved scope, and nothing ran before the explicit start. Both tasks reached reviewed delivery with test evidence. A task awaiting an owner decision did not stop an independent task; pause/resume kept the decision pending. |
+| T10 — Work Request | ACCEPTED (Windows) | Real investigation produced findings and a proposal; the owner redirected it and a new proposal replaced it; source stayed unchanged until authorization; authorizing the superseded proposal was refused; the explicit approval ran one task to reviewed delivery. A findings-only request closed without tasks; starting a request while a plan was active was refused. |
+| T11 — Extension shell, overview and task plan | BLOCKED | VSIX packaged and installed in VS Code 1.151.1. The extension's CLI client ran against the live engine (runtime, probes, plans, project, requests). **NOT RUN:** the native VS Code workflow (no UI automation available). |
+| T12 — Work Request and decisions UI | BLOCKED | Same as T11. Decisions, requests and redirection were exercised through the same commands the UI calls, not through the UI. |
+| T13 — Project settings and profiles UI | BLOCKED | Same as T11. Profile save, create and preview commands verified through the CLI; the editor UI is **NOT RUN**. |
+| T14 — Agents, logs and measured reports | BLOCKED | Reports verified from the CLI against real runs (below); logs and failure reasons read from real sessions. **NOT RUN:** the UI report and agent views. |
+| T15 — Package and verify | BLOCKED | Engine tarball, worker image and VSIX built and installed; one regression: 43/43 engine and 2/2 extension checks. Both journeys completed through the CLI, not through VS Code, so the release criterion is not met. |
+
+**v0.3.0 is not an accepted release.** Missing: native VS Code operation of both journeys (T11–T15), a real external service/CI job (T08), and any Linux or macOS live verification.
+
+## Measured runs (Windows 11, real providers, CLI)
+
+Times are engine-recorded; agent sum is the sum of attempt durations, agent wall is the union of their intervals. Owner wait counts only recorded owner decisions and acceptance; time spent in the Work Request conversation between investigation and redirection is not recorded as owner wait.
+
+| Run | Workflow elapsed | Agent sum / wall | Peak parallel | Owner wait (owner-only) | Pause |
+|---|---|---|---|---|---|
+| A1 — plan with two independent tasks | 60.5 s (plus a 17 s Planning session, 13.5 s agent) | 66.4 s / 40.9 s | 2 | 0 | 0 |
+| A2 — owner decision and specialist assistance | 133.6 s | 70.2 s / 61.3 s | 2 | 103.4 s (50.0 s) | 20.8 s |
+| B — Work Request, investigate, redirect, approve, deliver | 93.4 s workflow, 97 s from creation | 66.1 s / 66.1 s | 1 | 0 | 0 |
+
+Elapsed time is not agent effort: A1 shows two agents overlapping (66.4 s of agent work in 40.9 s of agent wall time); A2 shows owner waiting separated from agent work.
+
+## Defects found and fixed in this verification
+
+- Claude Code probe rejected a flag the CLI prints as `--system-prompt[-file]`.
+- Worker agents submitted checks and review results that the domain rejected after their session ended; the Task MCP now validates the shape at call time so the agent can correct it.
+- A container's Git saw false changes on a Windows working copy; the host `core.autocrlf` is passed to the container.
+- An unreadable Windows process table or missing identity could read as "process gone"; it now leaves the attempt BLOCKED with its reservations. All supervised processes share one process-table query.
+- The Windows `factory`/`claude` npm shims could not be started without a shell; the real executable is resolved.
+
+## Known limitations
+
+- Windows process ownership uses PID plus creation time with a persisted descendant snapshot; it needs PowerShell/CIM and is verified on Windows only.
+- Windows project credentials resolve from environment variables only. Linux uses `environment` and `secret-tool`; macOS uses `environment` and `keychain`.
+- The worker image must contain Node.js. Remote Docker daemons are not supported.
+- Factory's own development effort was not instrumented and cannot be reconstructed from Git dates.

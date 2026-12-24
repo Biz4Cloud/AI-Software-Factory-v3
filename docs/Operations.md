@@ -2,12 +2,28 @@
 
 ## Prepare the project and host
 
-Use an ordinary-user Linux host, Node.js 24.x, Git, a working local Linux
-Docker daemon with host networking, and the Claude Code CLI authenticated for
-the runtime user. A locally prepared worker image must contain Claude Code
-and the tools required by the project. See [worker image](../worker/README.md).
-The current implementation has not been verified with Docker Desktop,
-rootless Docker, Windows or a live Claude provider.
+Use an ordinary-user host (Linux, Windows 11 or macOS are targeted), Node.js
+24.x, Git, a working **local** Docker daemon running Linux containers (Docker
+Engine on Linux, Docker Desktop on Windows or macOS; remote daemons are not
+supported) and the Claude Code CLI authenticated for the runtime user. A
+locally prepared worker image must contain Claude Code, Node.js and the tools
+required by the project. See [worker image](../worker/README.md) and the
+[Platform Support Plan](PlatformSupportPlan.md). Platform verification status
+is in [ImplementationStatus.md](ImplementationStatus.md); only Windows 11 with
+Docker Desktop has been verified with live providers.
+
+Factory decides capability by checking, not by operating system name: the host
+process-ownership mechanism, Claude Code flags and login, the Docker daemon,
+the worker image and whether a worker container can reach the Factory Task MCP
+endpoint (host network on Linux, `host.docker.internal` on Docker Desktop).
+`factory session probe` and `factory session workerProbe` report the result and
+the reason when something is unavailable.
+
+Worker Claude authentication uses an environment variable of the runtime
+process (`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`, or an API key);
+the host login is not shared with containers. Supply it from your own
+credential store when starting the runtime and never write it into a
+repository. Restart the runtime after changing it.
 
 Prepare the project repositories, baseline documentation, development/test
 services and credentials yourself. Factory does not install services, perform
@@ -68,7 +84,7 @@ start permanent worker containers or a Compose stack.
 3. Use the project/service/provider checks in Overview and Settings. Resolve
    actual blockers before running work. For credentials, configure references
    and consumer environment variable names only. Use an existing host
-   environment variable or Linux Secret Service (`secret-tool`, reference
+   environment variable (the only mechanism on Windows), Linux Secret Service (`secret-tool`, reference
    format `attribute=value`); never put values into the repository or plan.
    Host Claude authentication and worker provider environment must be available
    to the runtime user. Restart the runtime after changing inherited environment
