@@ -4,6 +4,7 @@
   "publisher": "Biz4Cloud",
   "description": "Operate the local, single-project AI Software Factory engine.",
   "version": "0.3.0",
+  "icon": "media/icon.png",
   "engines": {
     "vscode": "^1.90.0"
   },
