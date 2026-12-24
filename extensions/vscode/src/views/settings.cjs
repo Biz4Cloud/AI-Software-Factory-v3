@@ -1,10 +1,10 @@
-const {esc,button,command,table,section,details,form,field,select,checkbox,tag}=require('../core.cjs');
+const {esc,button,command,table,section,details,form,field,select,checkbox,tag,heading,tabs}=require('../core.cjs');
 const choices=values=>values.map(value=>({value,label:value}));
 const list=value=>String(value??'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
 const numeric=(value,label,min=0)=>{const n=Number(value);if(String(value).trim()===''||!Number.isSafeInteger(n)||n<min)throw Error(label+' must be an integer of at least '+min);return n;};
 const required=(value,label)=>{const s=String(value??'').trim();if(!s)throw Error(label+' is required');return s;};
 const cancel=()=>button('Cancel changes',{action:'settingsCancel'},{secondary:true});
-const editable=(message,body,label='Save')=>form(message,body+cancel(),label);
+const editable=(message,body,label='Save')=>form(message,body,label,cancel());
 const pick=(label,action,id,secondary=true)=>button(label,{action,id},{secondary});
 const modes=choices(['development','test','production']);
 const envs=choices(['development','test']);
@@ -99,10 +99,10 @@ async function profilesEditor(ctx,config){
 async function render(ctx){
  const config=await ctx.command('project.get');
  const validation=await ctx.command('project.validate');
- const tabs=['Project','Services','Agent Profiles','Execution'];
- const active=tabs.includes(ctx.state.settingsTab)?ctx.state.settingsTab:'Project';
+ const names=['Project','Services','Agent Profiles','Execution'];
+ const active=names.includes(ctx.state.settingsTab)?ctx.state.settingsTab:'Project';
  ctx.state.settingsTab=active;
- let html='<h1>Settings</h1><div class="actions">'+tabs.map(t=>pick(t,'settingsTab',t,t!==active)).join('')+'</div>';
+ let html=heading('Settings','settings',esc(config.name))+tabs('Settings',names.map(t=>[t,{action:'settingsTab',id:t}]),active);
  if(validation.length)html+=section('Configuration prerequisites',table(['Subject','Issue'],validation.map(i=>[esc(i.subject||'Project'),esc(i.message)])));
  if(ctx.state.pendingMaterial){
   const workflows=await ctx.command('workflow.list');

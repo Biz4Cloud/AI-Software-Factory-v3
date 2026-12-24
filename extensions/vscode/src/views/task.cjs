@@ -1,4 +1,4 @@
-const {esc,button,command,section,table,form,field,checkbox,select,reasons,tag,details,json,duration}=require('../core.cjs');
+const {esc,button,command,section,table,form,field,checkbox,select,reasons,tag,details,json,duration,heading}=require('../core.cjs');
 const lines=v=>(v??[]).join('\n');
 const listFields=['references','outOfScope','deliverables','dependencies','contributingAgents','reviewRequirements'];
 const makePatch=v=>{
@@ -13,7 +13,7 @@ function rowEditor(label,group,fields,values){
  return '<fieldset data-rows="'+esc(group)+'"><legend>'+esc(label)+'</legend><div data-row-list>'+values.map(row).join('')+'</div><template>'+row()+'</template><button class="secondary" type="button" data-row-add>Add row</button></fieldset>';
 }
 async function render(ctx){
- if(!ctx.state.taskId)return '<h1>Task detail</h1><p>Choose a task from the plan or request.</p>';
+ if(!ctx.state.taskId)return heading('Task detail','plan')+'<p>Choose a task from the plan or request.</p>';
  const t=await ctx.command('task.get',{id:ctx.state.taskId});
  const f={taskId:t.id};
  const [profiles,w,schedule,attempts,submissions,checks,reviews,deliveries,decisions,children,events,allReports]=await Promise.all([
@@ -24,7 +24,7 @@ async function render(ctx){
  const status=schedule.tasks.find(s=>s.id===t.id);
  const choices=profiles.filter(p=>p.enabled&&['development','devops'].includes(p.role)).map(p=>({label:p.name+' · '+p.id,value:p.id}));
  if(!choices.some(p=>p.value===t.primaryAgent))choices.push({label:t.primaryAgent+' (unavailable)',value:t.primaryAgent});
- let html='<div class="actions">'+button('Back to workflow',{action:'navigate',view:w.type==='PLAN'?'plan':'requests',planId:w.id,requestId:w.id},{secondary:true})+'</div><h1>'+esc(t.id+' · '+t.title)+'</h1>'+tag(!t.approved&&t.status==='PENDING'?'DRAFT':t.status)+' · '+duration(t.startedAt,t.completedAt)+'<p>Eligibility: '+esc(status?.state||'Unknown')+' · '+reasons(status?.reasons)+'</p>';
+ let html='<div class="actions">'+button('Back to workflow',{action:'navigate',view:w.type==='PLAN'?'plan':'requests',planId:w.id,requestId:w.id},{secondary:true})+'</div>'+heading(t.id+' · '+t.title,'plan')+tag(!t.approved&&t.status==='PENDING'?'DRAFT':t.status)+' · '+duration(t.startedAt,t.completedAt)+'<p>Eligibility: '+esc(status?.state||'Unknown')+' · '+reasons(status?.reasons)+'</p>';
  const definition=field('Task ID','id',t.id,{readonly:true})+field('Title','title',t.title)+field('Description','description',t.description,{multiline:true})+
  field('References (one per line)','references',lines(t.references),{multiline:true,kind:'lines'})+
  field('Scope description','scopeDescription',t.scope.description??'',{multiline:true})+

@@ -1,4 +1,4 @@
-const {esc,button,command,section,table,form,field,select,checkbox,tag,details,json,duration}=require('../core.cjs');
+const {esc,button,command,section,table,form,field,select,checkbox,tag,details,json,duration,heading}=require('../core.cjs');
 const lines=v=>String(v||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
 const choices=xs=>xs.map(x=>({value:x.id,label:x.name||x.title||x.id}));
 function proposalView(r){
@@ -12,7 +12,7 @@ async function render(ctx){
  const items=await ctx.command('request.list');
  const current=items.find(w=>w.id===ctx.state.requestId)||items.find(w=>w.status==='ACTIVE')||items.at(-1);
  ctx.state.requestId=current?.id;
- let out='<h1>Work Requests</h1><div class="actions">'+items.map(w=>button(w.title,{action:'navigate',view:'requests',requestId:w.id},{secondary:current?.id!==w.id})).join('')+'</div>'+
+ let out=heading('Work Requests','requests')+'<div class="actions">'+items.map(w=>button(w.title,{action:'navigate',view:'requests',requestId:w.id},{secondary:current?.id!==w.id})).join('')+'</div>'+
   details('New request',form({action:'createRequest'},field('Title','title')+field('Describe the problem or desired outcome','description','',{multiline:true}),'Create request'));
  if(!current)return out+'<p>Describe a problem to investigate, or create a request for a known correction. Investigation cannot write project source.</p>';
  const view=await ctx.command('request.get',{id:current.id}), w=view.workflow;

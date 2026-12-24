@@ -1,4 +1,4 @@
-const {esc,button,section,table,form,field,select,details,tag}=require('../core.cjs');
+const {esc,button,section,table,form,field,select,details,tag,heading}=require('../core.cjs');
 const time=ms=>ms===null||ms===undefined?'Not recorded':([Math.floor(ms/3600000),Math.floor(ms/60000)%60,Math.floor(ms/1000)%60].map(x=>String(x).padStart(2,'0')).join(':'));
 const selection=(id,key,from,to)=>({workflowId:id,...(key?.startsWith('phase:')?{phaseId:key.slice(6)}:key?.startsWith('task:')?{taskId:key.slice(5)}:{}),...(from?{from}:{}),...(to?{to}:{})});
 function summary(r){
@@ -11,7 +11,7 @@ function summary(r){
 }
 async function render(ctx){
  const workflows=await ctx.command('workflow.list');
- if(!workflows.length)return '<h1>Reports</h1><p>No workflow records yet.</p>';
+ if(!workflows.length)return heading('Reports','reports')+'<p>No workflow records yet.</p>';
  const w=workflows.find(w=>w.id===ctx.state.reportWorkflow)||workflows.find(w=>w.status==='ACTIVE')||workflows.at(-1);
  ctx.state.reportWorkflow=w.id;
  const [phases,tasks]=await Promise.all([ctx.command('phase.list',{workflowId:w.id}),ctx.command('task.list',{workflowId:w.id})]);
@@ -19,7 +19,7 @@ async function render(ctx){
  if(!scopes.some(x=>x.value===ctx.state.reportScope))ctx.state.reportScope='all';
  const selected=selection(w.id,ctx.state.reportScope,ctx.state.reportFrom,ctx.state.reportTo);
  const r=await ctx.command('report.get',selected);
- let html='<h1>Reports</h1>'+form({action:'reportWorkflow'},select('Workflow','workflowId',workflows.map(w=>({value:w.id,label:w.title+' · '+w.status})),w.id),'Select workflow')+
+ let html=heading('Reports','reports')+form({action:'reportWorkflow'},select('Workflow','workflowId',workflows.map(w=>({value:w.id,label:w.title+' · '+w.status})),w.id),'Select workflow')+
  form({action:'reportScope'},select('Report scope','scope',scopes,ctx.state.reportScope)+field('Window start (ISO timestamp, optional)','from',ctx.state.reportFrom||'')+field('Window end (ISO timestamp, optional)','to',ctx.state.reportTo||''),'Apply scope')+
  '<div class="actions">'+button('Export structured report',{action:'exportReport',selection:selected})+'</div>'+summary(r);
  html+=section('Task / subtask duration',table(['Task','Wall','Agent sum','Queue','Owner','External'],r.rows.map(t=>[button((t.parentId?'↳ ':'')+t.title,{action:'navigate',view:'task',taskId:t.taskId},{secondary:true}),time(t.metrics.elapsedMs),time(t.metrics.agentSumMs),time(t.metrics.preStartQueueMs),time(t.metrics.ownerWaitMs),time(t.metrics.externalWaitMs)])));

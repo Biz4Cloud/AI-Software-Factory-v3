@@ -1,8 +1,8 @@
-const {esc,section,table,button,command,duration,reasons,tag,details,json}=require('../core.cjs');
+const {esc,section,table,button,command,duration,reasons,tag,details,json,heading}=require('../core.cjs');
 async function render(ctx){
  const runtime=ctx.state.runtime;
  const control='<div class="actions">'+button('Start runtime',{action:'runtime',command:'runtime start'},{disabled:runtime.state==='RUNNING'||runtime.state==='RECOVERING'||runtime.state==='STOPPING'})+button('Stop runtime',{action:'runtime',command:'runtime stop'},{disabled:runtime.state!=='RUNNING',secondary:true})+'</div>';
- const head='<h1>Overview</h1>'+section('Runtime',tag(runtime.state)+' <span class="muted">Engine '+esc(runtime.version)+' · '+esc(runtime.dataHome)+(runtime.pid?' · PID '+esc(runtime.pid):'')+'</span><p>'+esc(runtime.reason||'')+'</p>'+control);
+ const head=heading('Overview','overview')+section('Runtime',tag(runtime.state)+' <span class="muted">Engine '+esc(runtime.version)+' · '+esc(runtime.dataHome)+(runtime.pid?' · PID '+esc(runtime.pid):'')+'</span><p>'+esc(runtime.reason||'')+'</p>'+control);
  if(runtime.state!=='RUNNING')return head+'<p>Start or restore the local runtime to read workflow state. Previous live data is retained if a refresh fails.</p>';
  const [project,workflows,schedule,attempts,decisions,allTasks,phases]=await Promise.all([
   ctx.command('project.get'),ctx.command('workflow.list'),ctx.command('scheduler.status'),ctx.command('attempt.list'),ctx.command('decision.list'),ctx.command('task.list'),ctx.command('phase.list')

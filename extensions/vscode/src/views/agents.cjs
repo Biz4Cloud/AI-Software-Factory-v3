@@ -1,4 +1,4 @@
-const {esc,button,command,section,table,form,field,tag,details,json,duration,reasons}=require('../core.cjs');
+const {esc,button,command,section,table,form,field,tag,details,json,duration,reasons,heading,tabs}=require('../core.cjs');
 const isSlot=a=>!['planning','coordination'].includes(a.kind);
 async function render(ctx){
  const [attempts,processes,containers,project,scheduler]=await Promise.all(['attempt.list','session.list','session.containers','project.get','scheduler.status'].map(c=>ctx.command(c)));
@@ -11,8 +11,8 @@ async function render(ctx){
  const waiting=new Map(scheduler.attempts.map(a=>[a.id,a.reasons]));
  const shown=attempts.filter(a=>filter==='All'||a.status===filter.toUpperCase()).reverse();
  const activeSlots=active.filter(isSlot).length;
- let html='<h1>Agents &amp; Logs</h1><p>Worker slots '+activeSlots+'/'+project.execution.capacity+' · '+active.filter(a=>!isSlot(a)).length+' planning/coordinator attempts</p>'+
-  '<div class="actions">'+filters.map(f=>button(f,{action:'navigate',view:'agents',agentFilter:f},{secondary:f!==filter})).join('')+'</div>';
+ let html=heading('Agents & Logs','agents','Worker slots '+activeSlots+'/'+esc(project.execution.capacity)+' · '+active.filter(a=>!isSlot(a)).length+' planning/coordinator attempts')+
+  tabs('Show attempts',filters.map(f=>[f,{action:'navigate',view:'agents',agentFilter:f}]),filter);
  html+=table(['Profile / model','Work','State','Elapsed','Reason / last activity'],shown.slice(0,200).map(a=>{
   const p=byId.get(a.id),c=byContainer.get(a.id),profile=p?.metadata?.profile||c?.metadata?.profile;
   return [button((profile?.name||a.profileId)+' · '+(profile?.model||'Not recorded'),{action:'navigate',view:'agents',attemptId:a.id},{secondary:true}),esc((a.taskId||'Workflow')+' · '+a.kind),tag(a.status),duration(a.startedAt,a.endedAt),waiting.has(a.id)?reasons(waiting.get(a.id)):esc(a.reason||p?.reason||c?.reason||p?.lastActivityAt||'—')];

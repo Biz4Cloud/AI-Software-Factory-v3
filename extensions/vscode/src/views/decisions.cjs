@@ -1,4 +1,4 @@
-const {esc,button,command,section,form,field,tag,details,json,duration}=require('../core.cjs');
+const {esc,button,command,section,form,field,tag,details,json,duration,heading}=require('../core.cjs');
 async function render(ctx){
  const [decisions,tasks,workflows]=await Promise.all([ctx.command('decision.list'),ctx.command('task.list'),ctx.command('workflow.list')]);
  const pending=decisions.filter(d=>d.status==='PENDING');
@@ -10,9 +10,9 @@ async function render(ctx){
    (d.evidence?details('Evidence',json(d.evidence)):'')+
    '<p>Applicable work: '+affected.map(x=>button(x.id,{action:'navigate',view:'task',taskId:x.id},{secondary:true})).join(' ')+'</p>'+
    (d.status==='PENDING'?'<div class="actions">'+(d.options||[]).map(answer=>command(answer,'decision.answer',{id:d.id,answer})).join('')+'</div>'+
-    form({action:'answerDecision',decisionId:d.id},field('Alternative answer or clarification','answer','',{multiline:true}),'Submit answer'):'<p><strong>Answer:</strong> '+esc(d.answer)+'</p>'));
+    form({action:'answerDecision',decisionId:d.id},field('Alternative answer or clarification','answer','',{multiline:true}),'Submit answer'):'<p><strong>Answer:</strong> '+esc(d.answer)+'</p>'),d.id);
  }
- return '<h1>Decisions · '+pending.length+' pending</h1>'+(pending.length?pending.map(card).join(''):'<p>No pending owner decisions.</p>')+
+ return heading('Decisions','decisions',pending.length+' pending')+(pending.length?pending.map(card).join(''):'<p>No pending owner decisions.</p>')+
   (decisions.some(d=>d.status!=='PENDING')?details('Answered decisions',decisions.filter(d=>d.status!=='PENDING').map(card).join('')):'');
 }
 async function handle(ctx,m){if(m.action!=='answerDecision')return false;await ctx.command('decision.answer',{id:m.decisionId,answer:m.values?.answer});return true;}

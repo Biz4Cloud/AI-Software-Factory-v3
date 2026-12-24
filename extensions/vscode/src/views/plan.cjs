@@ -1,9 +1,9 @@
-const {esc,button,command,section,table,form,checkbox,reasons,tag,details,json,duration}=require('../core.cjs');
+const {esc,button,command,section,table,form,checkbox,reasons,tag,details,json,duration,heading}=require('../core.cjs');
 async function render(ctx){
  const plans=await ctx.command('plan.list');
  const chosen=plans.find(x=>x.id===ctx.state.planId)||plans.find(x=>x.status==='ACTIVE')||plans.at(-1);
  ctx.state.planId=chosen?.id;
- let html='<h1>Task Plan</h1><div class="actions">'+button('Import plan',{action:'importPlan'})+plans.map(p=>button(p.title,{action:'navigate',view:'plan',planId:p.id},{secondary:p.id!==chosen?.id})).join('')+'</div>';
+ let html=heading('Task Plan','plan')+'<div class="actions">'+button('Import plan',{action:'importPlan'})+plans.map(p=>button(p.title,{action:'navigate',view:'plan',planId:p.id},{secondary:p.id!==chosen?.id})).join('')+'</div>';
  if(!chosen)return html+'<p>Import the prepared project Task Plan Markdown or JSON definitions.</p>';
  const plan=await ctx.command('plan.progress',{id:chosen.id});
  const w=plan.workflow,eligible=new Map(plan.eligibility.map(x=>[x.id,x]));
