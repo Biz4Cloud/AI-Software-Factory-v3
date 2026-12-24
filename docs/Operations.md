@@ -18,6 +18,11 @@ repository. No human developer edits the same project during active work.
 
 ## Package and install
 
+Distribution requires the engine npm tarball (including the worker Dockerfile
+and build instructions) and the VSIX where available. The worker image is
+built locally on the prepared host; a prebuilt worker image or Compose stack
+is not a distribution requirement.
+
 From the Factory source root:
 
 ```sh
@@ -40,6 +45,15 @@ Alternatively, use the extension development host; see
 [extension README](../extensions/vscode/README.md). Install tooling only on
 the prepared host. The engine and extension communicate through the structured
 CLI; they must point to the same data home.
+
+## Build the worker image locally
+
+Follow [worker image build instructions](../worker/README.md), using the
+Dockerfile shipped in the engine package or source repository. Set the
+approved Claude Code version, build the image, add any project-specific
+toolchains before use, and configure its image tag under Settings → Execution.
+The engine uses that local image to launch containers on demand; do not
+start permanent worker containers or a Compose stack.
 
 ## Configure and verify
 

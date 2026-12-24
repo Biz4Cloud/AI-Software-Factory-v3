@@ -10,9 +10,15 @@ The engine passes a short-lived Task MCP credential via a private read-only sess
 
 Real Docker/Claude execution and host-network connectivity are required acceptance evidence. In an environment without Docker, capability is visibly blocked; no simulated worker is substituted.
 
-## Build the reference image
+## Distribution and local build
 
-From the repository root, on the owner-prepared Linux Docker host:
+The worker delivery consists of this README and `worker/Dockerfile`, included
+in the engine npm tarball. No prebuilt image, image archive, registry
+publication or Docker Compose file is required. Build locally once for the
+prepared project; the engine creates and removes worker containers on demand.
+
+From the repository root (or the extracted npm package's `package/` directory),
+on the owner-prepared Linux Docker host:
 
 ```sh
 docker build -f worker/Dockerfile --build-arg BASE_IMAGE=node:24-bookworm-slim \
@@ -23,6 +29,8 @@ docker build -f worker/Dockerfile --build-arg BASE_IMAGE=node:24-bookworm-slim \
 Set `APPROVED_CLAUDE_VERSION` to an exact compatible CLI version before building.
 For reproducibility, set `BASE_IMAGE` to the approved base-image digest. Extend
 the image with only the project-required SDKs and tooling; Factory does not
-install those. Do not add credentials. Configure its local image tag in Factory
-and check the host and worker capabilities before starting work. The reference
+install those. Do not add credentials. Configure `execution.workerImage` as
+`factory-worker:0.3.0` in Factory Settings (or use your project-specific
+built image tag), then check the host and worker capabilities before starting
+work. The reference
 recipe has not been built in the current development environment.
