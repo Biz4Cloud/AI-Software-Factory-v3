@@ -49,3 +49,46 @@ test('a report shows every measure, draws the timeline to scale and keeps the ch
  ctx.state.compareId='v';ctx.sent.length=0;const again=await page('reports').render(ctx);
  assert.match(again,/Comparison/);assert.match(again,/value="2026-01-01T10:00:00"/);assert.equal(ctx.sent.find(x=>x[0]==='report.get')[1].from,ctx.state.reportFrom);
 });
+
+const config={name:'P',repositories:[{id:'app',path:'D:/app',kind:'project',baseline:'abc',git:{branch:'main',remote:'',autoPush:false}}],services:[{id:'db',name:'Data <b>',environment:'development',endpoint:'mysql://localhost',credentials:[{configKey:'DB_PASSWORD',mechanism:'environment',reference:'MY_DB'}]}],
+ profiles:[{id:'dev',templateId:'development',role:'development',name:'Development',enabled:true,description:'Builds',model:'sonnet',executionContext:'container',responsibilities:['One','Two'],systemPrompt:'You <are>',skills:['builtin:task-protocol','own/skill'],toolPreferences:['tool'],limits:{deadlineMs:90000,maxRetries:2}}],
+ execution:{environment:'development',workerImage:'image:1',capacity:3,deadlineMs:3600000,maxRetries:2},language:{documentation:'English',communication:'Turkish'},policy:{requireOwnerAcceptance:false,allowHostWork:true}};
+const settingsData={'project.get':()=>structuredClone(config),'project.templates':[{id:'development',name:'Development',skills:['builtin:task-protocol','builtin:project-delivery']}],'task.list':[{id:'t',title:'Task t',status:'PENDING'}]};
+
+test('settings: every tab shows its values, what is missing, and never a secret value',async()=>{
+ const show=(tab,state={},data={})=>page('settings').render(context({...settingsData,...data},{settingsTab:tab,...state}));
+ const project=await show('Project',{},{'project.validate':[{subject:'app',code:'BASELINE_REQUIRED',message:'Provide an approved source baseline'},{code:'WORKER_IMAGE_REQUIRED',message:'Configure a prepared worker image'}]});
+ for(const text of ['2 things to fix','app: Provide an approved source baseline','Open Execution','D:/app','saveRepository','removeRepository','pushTriggersProduction','Add a repository','saveProjectName'])assert.ok(project.includes(text),text);
+ const services=await show('Services',{serviceDiagnostics:[{serviceId:'db',configKey:'DB_PASSWORD',mechanism:'environment',reference:'MY_DB',available:false,reason:'Not set'}],serviceConnectivity:{db:{status:'PASS'}}});
+ for(const text of ['Data &lt;b&gt;','DB_PASSWORD','Not set','Reachable','checkConnectivity','removeService','saveCredential','removeCredential','checkCredentials'])assert.ok(services.includes(text),text);
+ const profiles=await show('Agent profiles');
+ for(const text of ['value="1.5"','You &lt;are&gt;','own/skill','One\nTwo','createProfile','resetPrompt','previewProfile','Task: Task t'])assert.ok(profiles.includes(text),text);
+ assert.match(profiles,/value="builtin:task-protocol" checked/);assert.doesNotMatch(profiles,/value="builtin:project-delivery" checked/);
+ const execution=await show('Execution');for(const text of ['image:1','value="60"','Always on','Turkish','name="allowHostWork" checked'])assert.ok(execution.includes(text),text);
+ for(const html of [project,services,profiles,execution])assert.doesNotMatch(html,/ style=/);
+});
+test('settings are saved in engine units and invalid numbers are refused',async()=>{
+ const {handle}=page('settings'),ctx=context(settingsData),last=()=>ctx.sent.at(-1);
+ const run={environment:'development',workerImage:'image:1',capacity:'4',deadline:'1.5',maxRetries:'0'};
+ await handle(ctx,{action:'saveExecution',values:run});assert.deepEqual(last(),['project.configure',{execution:{environment:'development',workerImage:'image:1',capacity:4,deadlineMs:90000,maxRetries:0}}]);
+ await assert.rejects(handle(ctx,{action:'saveExecution',values:{...run,deadline:'0'}}),/minutes/);await assert.rejects(handle(ctx,{action:'saveExecution',values:{...run,capacity:'x'}}),/whole number/);
+ await handle(ctx,{action:'saveProfile',id:'dev',values:{name:'D',model:'m',systemPrompt:'S',executionContext:'container',description:'',responsibilities:'One\n\nTwo',builtinSkills:['builtin:task-protocol'],projectSkills:'own/skill',toolPreferences:'',deadline:'2',maxRetries:'1',enabled:true}});
+ assert.deepEqual(last()[1].patch.limits,{deadlineMs:120000,maxRetries:1});assert.deepEqual(last()[1].patch.skills,['builtin:task-protocol','own/skill']);assert.deepEqual(last()[1].patch.responsibilities,['One','Two']);
+ await handle(ctx,{action:'saveRepository',id:'app',values:{id:'app',path:'D:/app',kind:'reference',baseline:'abc',autoPush:true}});assert.equal(last()[1].repositories.length,1);assert.equal(last()[1].repositories[0].git.autoPush,false);
+ await handle(ctx,{action:'saveCredential',serviceId:'db',key:'DB_PASSWORD',values:{mechanism:'environment',reference:'NEW',configKey:'DB_PASSWORD'}});assert.deepEqual(last()[1].services[0].credentials,[{mechanism:'environment',reference:'NEW',configKey:'DB_PASSWORD'}]);
+ const no=context(settingsData,{},false);await handle(no,{action:'removeRepository',id:'app'});assert.ok(!no.sent.some(x=>x[0]==='project.configure'),'nothing is removed without a yes');
+});
+test('a change that affects tasks is applied only after its exact list was shown and a reason given',async()=>{
+ const {render,handle}=page('settings');let affected='t',paused=true;
+ const configure=input=>{if(!input.revalidation)throw Error('Settle affected work and revalidate prerequisites, evidence');if(input.revalidation.taskIds.join()!==affected)throw Error('Confirm affected task IDs: '+affected);if(!paused)throw Error('Pause affected workflow');};
+ const ctx=context({...settingsData,'project.configure':configure,'workflow.list':[{id:'w',title:'Flow',status:'ACTIVE'}]},{settingsTab:'Execution'});ctx.refresh=async()=>{};
+ const save={action:'saveExecution',values:{environment:'development',workerImage:'image:2',capacity:'3',deadline:'60',maxRetries:'2'}};
+ await handle(ctx,save);let body=await render(ctx);
+ assert.match(body,/This change affects 1 task</);assert.match(body,/Task t/);assert.match(body,/image:1.*image:2/);assert.doesNotMatch(body,/saveExecution/);
+ await assert.rejects(handle(ctx,{action:'applyMaterial',values:{reason:' '}}),/required/);
+ affected='t, u';await assert.rejects(handle(ctx,{action:'applyMaterial',values:{reason:'New tools'}}),/affected tasks have changed/);assert.deepEqual(ctx.state.pendingTasks,['t','u']);
+ affected='t';ctx.state.pendingTasks=['t'];paused=false;await assert.rejects(handle(ctx,{action:'applyMaterial',values:{reason:'New tools'}}),/Pause/);
+ body=await render(ctx);assert.match(body,/Pause Flow/);assert.match(body,/retryMaterial/);
+ paused=true;await handle(ctx,{action:'retryMaterial'});await handle(ctx,{action:'applyMaterial',values:{reason:'New tools'}});
+ assert.equal(ctx.state.pendingMaterial,undefined);assert.equal(ctx.sent.at(-1)[1].revalidation.reason,'New tools');assert.match(await render(ctx),/saveExecution/);
+});
