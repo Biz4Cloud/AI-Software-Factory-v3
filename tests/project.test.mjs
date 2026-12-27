@@ -77,6 +77,10 @@ test('material configuration changes respect settlement and stored definitions c
     settled = true;
     assert.equal(store.configure({ services: [{ ...original, environment: 'test' }] }).services[0].environment, 'test');
     assert.throws(() => store.configure({ services: [{ ...original, endpoint: 'redis://user:secret@cache.internal:6379' }] }), /embed credentials/i);
+    // A Git address may name the account to use, but never carry its password or token.
+    const remote = value => store.configure({ repositories: [{ id: 'app', path: process.cwd(), kind: 'project', baseline: 'approved', git: { branch: 'main', remote: value, autoPush: true } }] });
+    for (const good of ['https://someone@github.com/team/app.git', 'ssh://git@github.com/team/app.git', 'git@github.com:team/app.git']) { remote(good); assert.equal(store.get().repositories[0].git.remote, good); }
+    for (const bad of ['https://someone:secret@github.com/team/app.git', 'https://ghp_abc123@github.com/team/app.git', 'https://github_pat_abc@github.com/team/app.git', 'https://glpat-abc@gitlab.com/team/app.git', 'https://' + 'a1'.repeat(20) + '@github.com/team/app.git']) assert.throws(() => remote(bad), /embed credentials/i);
     assert.throws(() => store.configure({ services: [{ ...original, credentials: [{ ...original.credentials[0], value: 'secret' }] }] }), /unknown credential reference field/i);
     assert.throws(() => store.configure({ policy: { independentReview: false } }), /independent review/i);
   } finally {

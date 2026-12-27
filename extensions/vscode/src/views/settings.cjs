@@ -38,7 +38,9 @@ async function projectTab(ctx,config,issues){
    (adding?'':'<div class="actions">'+act('Add a repository',{action:'pickRepository',reveal:'new repository'},{kind:'primary',icon:'plus'})+'</div>'))+
   (adding?card('New repository',form1({...adding,isNew:true},adding.git1,'Add repository',act('Cancel',{action:'cancelRepository'},{kind:'ghost'})),{key:'new repository'}):'')+
   config.repositories.map((r,i)=>{
-   const git=states[i],[tone,name,label,text,fix]=verdict(r,git,delivered),missing=issues.filter(x=>x.subject===r.id&&!['BASELINE_REQUIRED','REPOSITORY_UNAVAILABLE'].includes(x.code));
+   const git=states[i],missing=issues.filter(x=>x.subject===r.id&&!['BASELINE_REQUIRED','REPOSITORY_UNAVAILABLE'].includes(x.code)),state=verdict(r,git,delivered);
+   // The folder can be fine while a setting of the repository still stops new work.
+   const [tone,name,label,text,fix]=state[0]==='done'&&missing.length?['block','cross','Needs a correction',...state.slice(3)]:state;
    const commits=git.newer||[],mine=r.kind==='project'&&tone==='wait';
    return card(r.id,(text||fix?'<div class="choice"><p>'+esc(text)+'</p>'+fix+'</div>':'')+missing.map(x=>'<p class="on-block">'+esc(x.message)+'</p>').join('')+
     facts([['Folder',mono(r.path)],['Agents may',r.kind==='project'?'Change it':'Only read it'],...(r.kind==='project'?[['Branch',mono(r.git.branch||'None')]]:[]),['Approved commit',mono((git.approved||r.baseline||'None').slice(0,10))],...(git.head?[['Latest commit',mono(git.head.slice(0,10))+(delivered.has(git.head)?' '+muted('made by Factory'):'')]]:[]),...(git.changes?[['Not committed',esc(git.changes+(git.changes===1?' file':' files'))]]:[]),...(r.kind==='project'?[['After a commit',r.git.autoPush?'Push to '+mono(r.git.remote||'no remote'):'Stays on this computer']]:[])])+

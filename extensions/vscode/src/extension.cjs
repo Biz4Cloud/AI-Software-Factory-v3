@@ -3,7 +3,7 @@ const {randomBytes}=require('node:crypto');
 const {readFileSync}=require('node:fs');
 const {basename,join}=require('node:path');
 const core=require('./core.cjs');
-const {act}=require('./ui/parts.cjs');
+const {act,mono}=require('./ui/parts.cjs');
 const navigation=require('./views/navigation.cjs');
 const {Client,esc}=core;
 const views=['overview','plan','task','requests','decisions','agents','reports','settings'];
@@ -50,6 +50,7 @@ function activate(context){
  function loading(){shown={type:'loading',text:'Reading local engine…'};main.post(shown);}
  /** Reads what the menu and the overview need in one command; the menu follows even when the page cannot be read. */
  async function read(){
+  state.dataHome=config().dataHome;
   try{
    try{
     const overview=await client.call('overview.get');
@@ -69,7 +70,7 @@ function activate(context){
   try{await read();if(message?.refresh)notify('');}catch{/* the menu shows the problem */}
   finally{rendering=false;if(renderAgain){renderAgain=false;void refresh(true);}}
  }
- const stopped=()=>{const s=state.runtime.state;return '<div class="empty"><h1>'+(s==='STOPPED'?'The runtime is stopped':s==='UNREACHABLE'?'The runtime does not answer':'The runtime is not ready yet')+'</h1><p>'+esc(state.runtime.reason||'This page can be read while the runtime runs.')+'</p>'+(navigation.startable(s)?act('Start runtime',{action:'runtime',command:'runtime start'},{kind:'primary',icon:'play'}):'')+'</div>';};
+ const stopped=()=>{const s=state.runtime.state;return '<div class="empty"><h1>'+(s==='STOPPED'?'The runtime is stopped':s==='UNREACHABLE'?'The runtime does not answer':'The runtime is not ready yet')+'</h1><p>'+esc(state.runtime.reason||'This page can be read while the runtime runs.')+'</p>'+(state.runtime.dataHome?'<p class="muted">Data home: '+mono(state.runtime.dataHome)+'</p>':'')+navigation.defaultHome(state.runtime,state.dataHome)+(navigation.startable(s)?'<p>'+act('Start runtime',{action:'runtime',command:'runtime start'},{kind:'primary',icon:'play'})+'</p>':'')+'</div>';};
  async function refresh(force=false){
   if(!panel?.visible){if(force)await refreshSide();return;}
   if((state.dirty&&!force)||busy&&!force||rendering){if(force&&rendering)renderAgain=true;return;}
@@ -137,6 +138,7 @@ function activate(context){
    else await navigate(view,fields);
    return;
   }
+  if(msg.action==='dataHomeSetting'){await vscode.commands.executeCommand('workbench.action.openSettings','factory.dataHome');return;}
   if(busy){notify('Another command is still running, so this action was not applied. Try again when it finishes.',true);return;}
   if(msg.action==='refresh'||msg.action==='discard'){if(await confirmDiscard())await refresh(true);return;}
   if(state.dirty&&(msg.values===undefined||msg.others)&&!await confirmDiscard(msg.others?'Other changes on this page are not saved and would be lost.':undefined,true))return;

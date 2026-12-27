@@ -30,7 +30,7 @@ $token = Get-Content $TokenFile | ConvertTo-SecureString
 $env:CLAUDE_CODE_OAUTH_TOKEN = (New-Object System.Net.NetworkCredential('', $token)).Password.Trim()
 try {
   if ($Check) {
-    docker run --rm --pull never --env CLAUDE_CODE_OAUTH_TOKEN $Image --print --model haiku 'Reply with only: OK'
+    docker run --rm --pull never --env CLAUDE_CODE_OAUTH_TOKEN --entrypoint claude $Image --print --model haiku 'Reply with only: OK'
     if ($LASTEXITCODE -ne 0) { throw 'The worker image could not reach Claude with this token.' }
     return
   }

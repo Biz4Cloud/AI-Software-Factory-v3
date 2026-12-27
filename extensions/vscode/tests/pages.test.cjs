@@ -119,8 +119,8 @@ test('repositories: add by folder, approve a commit, follow the branch, refuse w
  const dir=mkdtempSync(join(tmpdir(),'factory-ui-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const root=join(dir,'My shop'),git=(...a)=>execFileSync('git',['-c','user.name=t','-c','user.email=t@example.invalid','-c','commit.gpgsign=false',...a],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();
  mkdirSync(join(root,'src'),{recursive:true});git('init','-q','-b','main');git('commit','-q','--allow-empty','-m','First');const first=git('rev-parse','HEAD');
- const saved={...structuredClone(config),repositories:[]};let picked=join(root,'src'),delivered=[];
- const ctx=context({'project.get':()=>structuredClone(saved),'project.configure':p=>void Object.assign(saved,p),'delivery.list':()=>delivered},{settingsTab:'Project'});
+ const saved={...structuredClone(config),repositories:[]};let picked=join(root,'src'),delivered=[],problems=[];
+ const ctx=context({'project.get':()=>structuredClone(saved),'project.configure':p=>void Object.assign(saved,p),'delivery.list':()=>delivered,'project.validate':()=>problems},{settingsTab:'Project'});
  ctx.vscode.window.showOpenDialog=async()=>picked&&[{fsPath:picked}];
  const {render,handle}=page('settings'),show=()=>render(ctx);
  assert.match(await show(),/No repository is connected yet/);
@@ -135,6 +135,7 @@ test('repositories: add by folder, approve a commit, follow the branch, refuse w
  let body=await show();assert.match(body,/Needs your approval/);assert.match(body,/By &lt;hand&gt;/);assert.match(body,/1 file</);
  delivered=[{details:{repositories:[{commit:second,status:'COMMITTED'}]}}];assert.match(await show(),/Ready for work.*made by Factory/);delivered=[];
  await handle(ctx,{action:'approveCommit',id:'shop',commit:second});assert.equal(saved.repositories[0].baseline,second);
+ problems=[{code:'GIT_TARGET_REQUIRED',message:'Configure the approved remote',subject:'shop'}];body=await show();assert.match(body,/Needs a correction/);assert.match(body,/Configure the approved remote/);assert.doesNotMatch(body,/Ready for work/);problems=[];
  git('checkout','-q','-b','next');body=await show();assert.match(body,/Wrong branch/);await handle(ctx,{action:'useBranch',id:'shop',branch:'next'});assert.equal(saved.repositories[0].git.branch,'next');assert.match(await show(),/Ready for work/);
  picked=dir;await assert.rejects(handle(ctx,{action:'moveRepository',id:'shop'}),/not a Git repository/);picked=undefined;assert.equal(await handle(ctx,{action:'pickRepository'}),false);
  await handle(ctx,{action:'removeRepository',id:'shop'});assert.deepEqual(saved.repositories,[]);

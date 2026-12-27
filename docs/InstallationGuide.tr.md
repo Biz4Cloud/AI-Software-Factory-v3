@@ -131,7 +131,9 @@ docker build -f worker/Dockerfile \
 
 ### Projenizin araçlarını ekleyin
 
-Ajanlar yalnızca imajın içindeki araçları çalıştırabilir. Projeniz Python, .NET veya Node.js dışında bir şey kullanıyorsa bu imajın üstüne kendi imajınızı kurun, ona başka bir ad verin ve 8. adımda o adı yazın. Python için bir örnek:
+Bu adım isteğe bağlıdır. Az önce oluşturduğunuz imajda yalnızca Node.js, Git ve Claude Code vardır. Projenize bunlar yetiyorsa veya araçları içeren bir imajınız zaten varsa 4. adıma geçin.
+
+Projeniz başka bir araç kullanıyorsa (örneğin Python veya .NET) onu bilgisayarınıza değil, imaja ekleyin; ajanlar yalnızca imajın içindeki araçları çalıştırabilir. Bunun için `factory-worker:0.3.0` üstüne kendi imajınızı kurun, ona başka bir ad verin ve 8. adımda o adı yazın. Python için bir örnek:
 
 ```dockerfile
 FROM factory-worker:0.3.0
@@ -232,7 +234,9 @@ Fabrika simgesine tıklayın. Factory çalışıyorsa bu sayfayı görürsünüz
 
 ### “The runtime is stopped” yazıyorsa
 
-Factory’yi **Start runtime** düğmesiyle değil, 5. adımdaki `start-factory.ps1` ile başlatın. Düğme de çalışır, ama kayıtlı token’ınızı bilmez; bu durumda ajanlar oturum açamaz. **Stop runtime** düğmesini rahatça kullanabilirsiniz.
+Önce sayfadaki **Data home** değerini, Factory’yi başlattığınız klasörle karşılaştırın. Farklıysa yukarıdaki **Data Home** ayarını düzeltin; Factory çalışıyordur, eklenti başka yere bakıyordur.
+
+Aynıysa Factory’yi **Start runtime** düğmesiyle değil, 5. adımdaki `start-factory.ps1` ile başlatın. Düğme de çalışır, ama kayıtlı token’ınızı bilmez; bu durumda ajanlar oturum açamaz. **Stop runtime** düğmesini rahatça kullanabilirsiniz.
 
 ![Runtime’ın durduğunu söyleyen Factory Overview sayfası](images/install/overview-stopped.png)
 
@@ -249,7 +253,7 @@ Factory’yi **Start runtime** düğmesiyle değil, 5. adımdaki `start-factory.
 *Factory formu klasöre bakarak doldurur.*
 
 - **Approved commit**, ajanların başlayacağı sürümdür. En son commit kendiliğinden yazılır.
-- **Remote** boş kalabilir. O zaman commit’ler bilgisayarınızda kalır; ilk deneme için iyi bir seçimdir.
+- **Remote** boş kalabilir. O zaman commit’ler bilgisayarınızda kalır; ilk deneme için iyi bir seçimdir. Push için `origin` veya bir adres yazın. Adreste kullanıcı adınız bulunabilir (`https://ad@github.com/…`), ama asla parola veya token bulunmamalıdır.
 - **Push after each approved commit** kapalıdır. Factory’nin push etmesini isterseniz sonra açın.
 
 **Add repository** düğmesine basın.

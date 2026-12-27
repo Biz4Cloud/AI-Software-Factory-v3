@@ -83,12 +83,15 @@ function inside(parent: string, child: string): boolean {
   const rel = relative(parent, child);
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep));
 }
-function noEmbeddedCredentials(value: string, what: string): string {
+/** Hosts also accept a token in the place of the user name. */
+const tokenLike = /^(gh[a-z]_|github_pat_|gl[a-z]+-|ATATT|ATCTT|ATBB)|^[A-Za-z0-9_-]{40,}$/;
+function noEmbeddedCredentials(value: string, what: string, userName = false): string {
   if (/[\r\n]/.test(value)) throw new Error(what + ' contains a line break');
   if (value.includes('://')) {
     let url: URL;
     try { url = new URL(value); } catch { throw new Error('Invalid ' + what); }
-    if (url.username || url.password || url.hash || url.search) throw new Error(what + ' must not embed credentials, fragments or query values');
+    if (userName && !url.password && !url.hash && !url.search && !tokenLike.test(url.username)) return value;
+    if (url.username || url.password || url.hash || url.search) throw new Error(what + ' must not embed credentials, fragments or query values' + (userName ? '. A user name is allowed, a password or token is not' : ''));
   }
   return value;
 }
@@ -97,7 +100,7 @@ function repo(value: unknown): RepositoryConfig {
   if (v.kind !== 'project' && v.kind !== 'reference') throw new Error('Repository kind must be project or reference');
   const g = v.git === undefined ? {} : object(v.git, 'Git policy');
   allowed(g, ['branch','remote','autoPush','pushTriggersProduction'], 'git policy');
-  const git = { branch: text(g.branch ?? '', 'Git branch', true), remote: noEmbeddedCredentials(text(g.remote ?? '', 'Git remote', true), 'Git remote'), autoPush: flag(g.autoPush ?? (v.kind === 'project'), 'Auto push'), ...(g.pushTriggersProduction!==undefined?{pushTriggersProduction:flag(g.pushTriggersProduction,'Push triggers production')}: {}) };
+  const git = { branch: text(g.branch ?? '', 'Git branch', true), remote: noEmbeddedCredentials(text(g.remote ?? '', 'Git remote', true), 'Git remote', true), autoPush: flag(g.autoPush ?? (v.kind === 'project'), 'Auto push'), ...(g.pushTriggersProduction!==undefined?{pushTriggersProduction:flag(g.pushTriggersProduction,'Push triggers production')}: {}) };
   if (v.kind === 'reference' && git.autoPush) throw new Error('Reference repositories cannot be configured for push');
   return { id: id(v.id,'repository id'), path: canonicalPath(text(v.path, 'Repository path')), kind: v.kind, baseline: text(v.baseline ?? '', 'Approved baseline', true), git };
 }

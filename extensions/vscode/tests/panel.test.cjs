@@ -17,8 +17,8 @@ function start(t,stored={}){
  const h={posted:[],menu:[],pages:[],commands:{},body:details('Diagnostics','x'),fail:false,stored,calls:[],runtime:{state:'RUNNING'}};
  const webview={postMessage:async m=>{h.posted.push(m);},onDidReceiveMessage:f=>{h.receive=f;},set html(v){h.pages.push(v);}};
  const panel={visible:true,webview,reveal(){},onDidDispose(){},onDidChangeViewState(){}};
- const vscode={ViewColumn:{One:1},workspace:{getConfiguration:()=>({get:(k,d)=>d})},
-  window:{registerWebviewViewProvider:(id,p)=>{h.provider=p;return {};},createWebviewPanel:()=>panel,showWarningMessage:async(text,options,answer)=>answer},commands:{registerCommand:(id,f)=>{h.commands[id]=f;return {};}}};
+ const vscode={ViewColumn:{One:1},workspace:{getConfiguration:()=>({get:(k,d)=>h.settings?.[k]??d})},
+  window:{registerWebviewViewProvider:(id,p)=>{h.provider=p;return {};},createWebviewPanel:()=>panel,showWarningMessage:async(text,options,answer)=>answer},commands:{registerCommand:(id,f)=>{h.commands[id]=f;return {};},executeCommand:async(...a)=>{h.executed=a;}}};
  const load=Module._load;Module._load=function(id,...rest){return id==='vscode'?vscode:load.call(this,id,...rest);};
  t.after(()=>{Module._load=load;});
  t.mock.method(globalThis,'setInterval',f=>{h.timer=f;return undefined;});
@@ -122,6 +122,16 @@ test('a page opened while the runtime is stopped offers to start it; later data 
  assert.equal(h.last('body').body,h.body);
  h.posted.length=0;h.runtime={state:'STOPPED'};h.timer();await settle();
  assert.equal(h.last('body'),undefined,'data that was read stays');assert.match(h.last('refresh').text,/^Stale/);
+});
+
+test('a stopped runtime names its data home; an empty setting is explained and can be opened',async t=>{
+ const h=start(t);h.runtime={state:'STOPPED',dataHome:'C:\\Users\\me\\<default>'};h.showMenu();
+ h.commands['factory.open']('agents');h.receive({action:'ready'});await settle();
+ for(const body of [h.last('body').body,h.menu.at(-1).body])assert.match(body,/setting <strong>Data Home<\/strong> is empty.*Open the setting.*Start runtime/);
+ assert.match(h.last('body').body,/me\\&lt;default&gt;/);
+ h.receive({action:'dataHomeSetting'});await settle();assert.deepEqual(h.executed,['workbench.action.openSettings','factory.dataHome']);
+ h.settings={dataHome:'D:\\home'};h.runtime={state:'STOPPED',dataHome:'D:\\home'};h.receive({action:'refresh'});await settle();
+ assert.doesNotMatch(h.menu.at(-1).body,/is empty/);
 });
 
 test('overview: the production line shows approved work with its reason, commit and waiting question',async()=>{

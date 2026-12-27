@@ -131,7 +131,9 @@ docker build -f worker/Dockerfile \
 
 ### Add the tools your project needs
 
-Agents can only run what is in the image. If your project uses Python, .NET or anything besides Node.js, make your own image on top of this one, give it another name, and use that name in step 8. An example for Python:
+This step is optional. The image you just built contains only Node.js, Git and Claude Code. If that is enough for your project, or you already have an image with your tools, go to step 4.
+
+If your project uses anything else (for example Python or .NET), add it to the image, not to your computer: agents can only run what is in the image. Make your own image on top of `factory-worker:0.3.0`, give it another name, and use that name in step 8. An example for Python:
 
 ```dockerfile
 FROM factory-worker:0.3.0
@@ -232,7 +234,9 @@ Click the factory icon. If Factory runs, you see this page:
 
 ### If it says “The runtime is stopped”
 
-Start it with `start-factory.ps1` from step 5, not with the **Start runtime** button. The button works too, but it does not know your saved token, so agents could not log in. **Stop runtime** is safe to use.
+First compare **Data home** on the page with the folder you started. If they differ, correct the **Data Home** setting above; Factory is running, but the extension looks elsewhere.
+
+If they are the same, start it with `start-factory.ps1` from step 5, not with the **Start runtime** button. The button works too, but it does not know your saved token, so agents could not log in. **Stop runtime** is safe to use.
 
 ![Factory Overview saying that the runtime is stopped](images/install/overview-stopped.png)
 
@@ -249,7 +253,7 @@ Open **Settings**, then the **Project** tab, and choose **Add a repository**. Pi
 *Factory fills in the form from the folder.*
 
 - **Approved commit** is the version agents start from. The newest commit is filled in.
-- **Remote** can stay empty. Commits then stay on your computer. A good choice for the first try.
+- **Remote** can stay empty. Commits then stay on your computer. A good choice for the first try. To push, enter `origin` or an address. The address may contain your user name (`https://name@github.com/…`), but never a password or token.
 - **Push after each approved commit** is off. Turn it on later if you want Factory to push.
 
 Press **Add repository**.

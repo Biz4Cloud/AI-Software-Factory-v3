@@ -1,7 +1,7 @@
 const {esc,icon,duration,tag,details,json,heading}=require('../core.cjs');
 const {act,run,press,card,banner,page,muted,note,facts,mono,open,reasons,accepting}=require('../ui/parts.cjs');
 const words=require('../ui/words.cjs');
-const {startable,acceptAt}=require('./navigation.cjs');
+const {startable,acceptAt,defaultHome}=require('./navigation.cjs');
 const LIMIT=6;
 
 function runtimeCard(ctx,o){
@@ -33,7 +33,7 @@ function line(o){
 }
 async function render(ctx){
  const {runtime,overview:o}=ctx.state;
- if(runtime.state!=='RUNNING'||!o)return page(heading('Overview','overview'),'',banner('queue','dash',{STOPPED:'The runtime is stopped',RECOVERING:'The runtime is starting',STOPPING:'The runtime is stopping'}[runtime.state]||'The runtime does not answer','<p>Work, decisions and reports appear here while it runs.</p>')+runtimeCard(ctx));
+ if(runtime.state!=='RUNNING'||!o)return page(heading('Overview','overview'),'',banner('queue','dash',{STOPPED:'The runtime is stopped',RECOVERING:'The runtime is starting',STOPPING:'The runtime is stopping'}[runtime.state]||'The runtime does not answer','<p>Work, decisions and reports appear here while it runs.</p>'+defaultHome(runtime,ctx.state.dataHome))+runtimeCard(ctx));
  const w=o.workflow,at=w&&open(w.type==='PLAN'?'plan':'requests',{planId:w.id,requestId:w.id});
  if(ctx.state.diagnostics){const s=await ctx.command('scheduler.status');ctx.state.diagnosticsData={queued:s.attempts,issues:s.issues,reservations:s.reservations,hostSessions:o.hostSessions};}
  const phrase={DRAFT:'is waiting for your approval',APPROVED:'is approved and can start',ACTIVE:'running for '+duration(w?.startedAt),PAUSED:'is paused',COMPLETED:'completed in '+duration(w?.startedAt,w?.completedAt)};
