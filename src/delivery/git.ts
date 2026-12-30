@@ -30,6 +30,9 @@ export interface DeliveryResult{submissionId:string;taskId:string;candidateDiges
 export const unexpectedPrefix='Files outside the approved scope were changed';
 const split0=(s:string)=>s.split('\0').filter(Boolean);
 const envBase=()=>{const env={...process.env,LC_ALL:'C',GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0'} as NodeJS.ProcessEnv;for(const k of ['GIT_INDEX_FILE','GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES'])delete env[k];return env;};
+/** Staging a file does not change it: a new file is "??" before and "A " after. */
+const kind=(status:string)=>status.trim()[0]!.replace('A','?');
+const sameChange=(a:string,b:string)=>kind(a)===kind(b);
 function inScope(path:string,roots:string[]):boolean{const normalized=normalizePath(path);return roots.some(root=>{const r=normalizePath(root);return !r||normalized===r||normalized.startsWith(r+'/');});}
 
 /** Git operations are asynchronous, and only explicit relevant paths enter alternate indexes. */
@@ -71,16 +74,6 @@ export class GitDelivery {
    }
   }
  }
- /** For commands that take paths only as arguments. */
- private async listed(repo:RepositoryConfig,args:string[],paths:string[]):Promise<string[]>{
-  const out:string[]=[];
-  for(let at=0;at<paths.length;){
-   const part:string[]=[];let size=0;
-   while(at<paths.length&&(!part.length||size+paths[at]!.length<12000)){size+=paths[at]!.length+3;part.push(paths[at++]!);}
-   out.push(...split0(await this.git(repo,[...args,'--',...part])));
-  }
-  return out;
- }
  private config(repoId:string){const repo=this.project.get().repositories.find(r=>r.id===repoId&&r.kind==='project');if(!repo)throw Error('Unknown project repository '+repoId);return repo;}
  private scoped(task:Task){return [...new Set(task.scope.writes.map(w=>w.repoId))].map(id=>({repo:this.config(id),roots:task.scope.writes.filter(w=>w.repoId===id).map(w=>w.path)}));}
  /** Git reports paths from its top folder, so a configured subfolder would never match its own changes. */
@@ -97,7 +90,8 @@ export class GitDelivery {
  }
  private async status(repo:RepositoryConfig):Promise<StatusEntry[]>{
   const raw=await this.git(repo,['status','--porcelain=v1','-z','--untracked-files=all','--no-renames']);
-  return split0(raw).map(line=>({status:line.slice(0,2),path:line.slice(3)}));
+  // A file that was staged as new and is gone again is no change against HEAD.
+  return split0(raw).map(line=>({status:line.slice(0,2),path:line.slice(3)})).filter(e=>e.status!=='AD');
  }
  private async observe(task:Task,all=false):Promise<RepoObservation[]>{
   const repos=all?this.project.get().repositories.filter(r=>r.kind==='project'):this.scoped(task).map(x=>x.repo);
@@ -139,7 +133,7 @@ export class GitDelivery {
   for(const r of after){
    const before=prior.before?.find(b=>b.repoId===r.repoId);
    const roots=this.scoped(task).find(x=>x.repo.id===r.repoId)?.roots??[];
-   for(const e of r.status)if(!inScope(e.path,roots)&&!before?.status.some(b=>b.path===e.path&&b.status===e.status))outsideChanges.push({repoId:r.repoId,path:e.path});
+   for(const e of r.status)if(!inScope(e.path,roots)&&!before?.status.some(b=>b.path===e.path&&sameChange(b.status,e.status)))outsideChanges.push({repoId:r.repoId,path:e.path});
   }
   const o={...prior,parentId:parent,after,outsideChanges,endedAt:now()};this.save('git_observations',a.id,o);return o;
  }
@@ -159,19 +153,20 @@ export class GitDelivery {
   }
   return [...found].filter(([key])=>changed.has(key)).map(([,x])=>x);
  }
- /** Splits these files: `own` belong to the change of this task and are reviewed with it. `unclear` stop it, because another task may have written them or the task has no reviewed change in that repository. */
+ /** Splits these files: `own` belong to the change of this task and are reviewed with it. `unclear` stop it: the file already had changes before the task touched it, or the task plans no change in that repository. */
  private async outside(taskId:string):Promise<{own:{repoId:string;path:string}[];unclear:{repoId:string;path:string}[]}>{
   const task=this.domain.get<Task>('task',taskId),family=task.parentId??task.id,repos=new Set(task.scope.writes.map(w=>w.repoId));
   const files=await this.unexpected(taskId),own:{repoId:string;path:string}[]=[],unclear:{repoId:string;path:string}[]=[];
   if(!files.length)return {own,unclear};
-  const all=this.observations(),mine=all.filter(o=>o.taskId===taskId||o.parentId===taskId);
-  const others=all.filter(o=>!mine.includes(o)&&(o.parentId!==family||!!task.parentId));
+  const all=this.observations();
+  const dirty=(o:AttemptObservation,x:{repoId:string;path:string})=>!!o.before?.some(b=>b.repoId===x.repoId&&b.status.some(s=>s.path===x.path));
+  // Tasks that run at the same time can change the same file. The first result that is submitted takes it along; its reviewer sees the whole file.
+  const taken=this.domain.list<Task>('task').filter(t=>t.status==='IN_REVIEW'&&t.id!==taskId&&t.id!==family&&t.parentId!==family&&t.submissionId)
+   .flatMap(t=>this.candidate(t.submissionId!)?.repos.flatMap(r=>r.entries.map(e=>r.repoId+' '+e.path))??[]);
   for(const x of files){
-   const same=(f:{repoId:string;path:string})=>f.repoId===x.repoId&&f.path===x.path;
-   const runs=mine.filter(o=>o.outsideChanges?.some(same));
-   // Another run is ruled out when the file had already changed before it started, or was still unchanged when it ended.
-   const shared=others.some(o=>runs.some(r=>o.at<=(r.endedAt??r.at)&&(o.endedAt??'9')>=r.at)&&!o.before?.some(b=>b.repoId===x.repoId&&b.status.some(s=>s.path===x.path))&&(!o.endedAt||!!o.outsideChanges?.some(same)));
-   (repos.has(x.repoId)&&!shared?own:unclear).push(x);
+   if(taken.includes(x.repoId+' '+x.path))continue;
+   const clean=all.some(o=>o.outsideChanges?.some(f=>f.repoId===x.repoId&&f.path===x.path)&&!dirty(o,x));
+   (repos.has(x.repoId)&&clean?own:unclear).push(x);
   }
   return {own,unclear};
  }
@@ -230,7 +225,6 @@ export class GitDelivery {
     await this.approvedBaseline(repo,head);
     const outside=own.filter(x=>x.repoId===repo.id).map(x=>x.path).sort();
     const entries=(await this.status(repo)).filter(s=>inScope(s.path,[...roots,...outside]));
-    if(entries.some(e=>e.status[0]!==' '&&e.status[0]!=='?'))throw Error('Staged changes overlap candidate scope; settle staging before review: '+repo.id);
     const result=await this.tree(repo,head,entries.map(x=>x.path));
     record.repos.push({repoId:repo.id,baseline:b.baseline,head,branch,tree:result.tree,entries:result.entries,...(outside.length?{outside}:{})});
    }
@@ -282,7 +276,6 @@ export class GitDelivery {
  commits(submissionId:string){return (this.get<DeliveryResult>('git_deliveries',submissionId)?.repositories??[]).flatMap(r=>r.commit&&['COMMITTED','PUSHED'].includes(r.status)?[{repoId:r.repoId,commit:r.commit}]:[]);}
  private async currentEntries(repo:RepositoryConfig,head:string,roots:string[]){
   const source=(await this.status(repo)).filter(e=>inScope(e.path,roots));
-  if(source.some(e=>e.status[0]!==' '&&e.status[0]!=='?'))throw Error('Staged changes overlap reviewed paths: '+repo.id);
   return this.tree(repo,head,source.map(e=>e.path));
  }
  async verifyCandidate(taskId:string,submissionId:string):Promise<void>{
@@ -367,15 +360,13 @@ export class GitDelivery {
    await this.git(repo,['merge-base','--is-ancestor',rr.commit,head]);
   }
   rr.status='COMMITTED';if(rr.stage!=='PUSH')rr.stage='INDEX';this.save('git_deliveries',record.submissionId,record);
-  // Compare exact committed tree; reset only reviewed paths in real index to new HEAD, preserving other staging.
+  // Compare exact committed tree; reset only reviewed paths in real index to HEAD, preserving other staging.
   const actualTree=(await this.git(repo,['rev-parse','--verify',rr.commit!+'^{tree}'])).trim();
   if(actualTree!==rr.tree)throw Error('Recorded commit tree mismatch');
   if(rr.stage==='INDEX'){
    const paths=cr.entries.map(e=>e.path);
-   // On a retry the branch can be further: its own version of a path is then the right one.
-   const top=await this.head(repo),newer=new Map(top===rr.commit?[]:(await this.listed(repo,['ls-tree','-z','-r',top],paths)).map(row=>{const tab=row.indexOf('\t');return [row.slice(tab+1),row.slice(0,tab)] as const;}));
-   const index=new Map((await this.listed(repo,['ls-files','--stage','-z'],paths)).map(line=>{const tab=line.indexOf('\t');const [mode,oid,stage]=line.slice(0,tab).split(' ');if(stage!=='0')throw Error('Unmerged reviewed index entry');return [line.slice(tab+1),mode+' blob '+oid];}));
-   for(const e of cr.entries){const current=index.get(e.path)??null;if(current!==e.before&&current!==e.after&&(top===rr.commit||current!==(newer.get(e.path)??null)))throw Error('Reviewed path staging changed during delivery; inspect before retry: '+e.path);}
+   // The working copy is what was reviewed and committed; the index of these paths only has to follow. On a retry the branch can be further.
+   const top=await this.head(repo);
    await this.operation(record,repo,'INDEX',['reset','-q',top],30000,paths);
   }
   if(!repo.git.autoPush){delete rr.stage;delete record.operation;this.save('git_deliveries',record.submissionId,record);return;}

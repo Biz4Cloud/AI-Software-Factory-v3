@@ -224,22 +224,42 @@ test('a file changed outside the planned scope is reviewed and committed with th
   assert.equal(c.status,'READY',c.reason);assert.equal(c.repos[0].outside,undefined);assert.deepEqual(c.repos[0].entries.map(e=>e.path),['src/app.txt']);
 });
 
-test('a file outside the planned scope that another task may have changed stops the submission until the owner keeps it',async t=>{
+test('what an agent staged is reviewed and committed like every other change',async t=>{
+  const f=fixture(t),{path}=f.repositories[0],a=await f.start();
+  git(path,'mv','src/app.txt','src/moved.txt');writeFileSync(join(path,'src','new.txt'),'staged\n');git(path,'add','src/new.txt');writeFileSync(join(path,'src','new.txt'),'staged, then edited\n');
+  writeFileSync(join(path,'src','gone.txt'),'x\n');git(path,'add','src/gone.txt');rmSync(join(path,'src','gone.txt'));git(path,'rm','-q','other.txt');
+  const {submission,candidate,approval}=await f.submit(a);
+  assert.deepEqual(candidate.repos[0].entries.map(e=>e.path),['other.txt','src/app.txt','src/moved.txt','src/new.txt']);assert.deepEqual(candidate.repos[0].outside,['other.txt']);
+  const result=await f.delivery.deliver('work',submission.id,approval);assert.equal(result.status,'PASS',result.reason);
+  assert.equal(git(path,'show','HEAD:src/new.txt'),'staged, then edited');assert.equal(git(path,'show','HEAD:src/moved.txt'),'baseline');
+  git(path,'reset','-q','--','src/gone.txt');assert.equal(git(path,'status','--porcelain'),'');
+});
+
+test('tasks that run at the same time do not stop each other over a file outside their scope; the first submitted result takes it',async t=>{
   const f=fixture(t),{path}=f.repositories[0];
   const side=(id,write)=>{f.cmd('task.create',{id,workflowId:'plan',title:id,description:id,scope:{writes:[{repoId:'repo0',path:write}]},deliverables:['x'],acceptanceCriteria:[{id:'a',description:'x'}],executionMode:'DIRECT',primaryAgent:'developer'});f.cmd('workflow.approve',{id:'plan',taskIds:[id]});};
   side('side','docs');
-  const run=async id=>{const x=f.cmd('attempt.create',{workflowId:'plan',taskId:id,kind:'implementation',profileId:'developer'});f.cmd('attempt.start',{id:x.id});await f.delivery.beforeAttempt(x);return x;};
-  const a=await f.start(),b=await run('side');
-  writeFileSync(join(path,'src','app.txt'),'done\n');writeFileSync(join(path,'other.txt'),'surprise\n');
-  await f.delivery.afterAttempt(a);f.cmd('attempt.finish',{id:a.id,outcome:'SUCCEEDED'});
-  const s=f.cmd('task.submit',{id:'work',outcome:'Done'}),capture=()=>f.delivery.capture('work',s.id),reason='Files outside the approved scope were changed: repo0:other.txt';
-  assert.equal((await capture()).reason,reason);
-  await f.delivery.afterAttempt(b);f.cmd('attempt.finish',{id:b.id,outcome:'SUCCEEDED'});assert.equal((await capture()).reason,reason);
+  const b=f.cmd('attempt.create',{workflowId:'plan',taskId:'side',kind:'implementation',profileId:'developer'});
+  const a=await f.start();f.cmd('attempt.start',{id:b.id});await f.delivery.beforeAttempt(b);
+  writeFileSync(join(path,'src','app.txt'),'done\n');writeFileSync(join(path,'other.txt'),'shared\n');
+  const {submission,candidate,approval}=await f.submit(a);assert.deepEqual(candidate.repos[0].outside,['other.txt']);
+  await f.delivery.afterAttempt(b);f.cmd('attempt.finish',{id:b.id,outcome:'SUCCEEDED'});
+  const s=f.cmd('task.submit',{id:'side',outcome:'Done'}),other=await f.delivery.capture('side',s.id);
+  assert.equal(other.status,'READY',other.reason);assert.deepEqual(other.repos[0].entries,[]);
   // Approved work that starts later cannot explain the file; work that ran at the same time and may write it does.
   side('later','other.txt');f.cmd('task.start',{id:'later'});assert.equal((await f.delivery.unexpected('work')).length,1);
   f.db.prepare("UPDATE domain_records SET body=json_set(body,'$.startedAt','2000-01-01T00:00:00.000Z') WHERE id='later'").run();assert.deepEqual(await f.delivery.unexpected('work'),[]);
-  f.db.prepare("DELETE FROM domain_records WHERE id='later'").run();
+  const result=await f.delivery.deliver('work',submission.id,approval);assert.equal(result.status,'PASS',result.reason);assert.equal(git(path,'status','--porcelain'),'');
+});
+
+test('a file with changes of the owner that a task changed outside its scope stops the submission until the owner keeps it',async t=>{
+  const f=fixture(t),{path}=f.repositories[0];writeFileSync(join(path,'other.txt'),'owner\n');
+  const a=await f.start();writeFileSync(join(path,'src','app.txt'),'done\n');git(path,'add','other.txt');
+  await f.delivery.afterAttempt(a);assert.deepEqual(await f.delivery.unexpected('work'),[]);
+  rmSync(join(path,'other.txt'));git(path,'add','other.txt');await f.delivery.afterAttempt(a);f.cmd('attempt.finish',{id:a.id,outcome:'SUCCEEDED'});
+  const s=f.cmd('task.submit',{id:'work',outcome:'Done'}),capture=()=>f.delivery.capture('work',s.id);
+  assert.equal((await capture()).reason,'Files outside the approved scope were changed: repo0:other.txt');
   await assert.rejects(f.delivery.keepUnexpected('work',' '),/reason/);
-  assert.deepEqual((await f.delivery.keepUnexpected('work','Generated file')).kept,[{repoId:'repo0',path:'other.txt'}]);
+  assert.deepEqual((await f.delivery.keepUnexpected('work','Mine')).kept,[{repoId:'repo0',path:'other.txt'}]);
   const c=await capture();assert.equal(c.status,'READY',c.reason);assert.deepEqual(c.repos[0].entries.map(e=>e.path),['src/app.txt']);
 });
