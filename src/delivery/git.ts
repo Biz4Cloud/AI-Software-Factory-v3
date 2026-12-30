@@ -19,13 +19,14 @@ interface RepoObservation{repoId:string;head:string;branch:string;status:StatusE
 export interface AttemptObservation{attemptId:string;taskId:string;parentId:string;before?:RepoObservation[];after?:RepoObservation[];outsideChanges?:{repoId:string;path:string}[];at:string;endedAt?:string;}
 interface Baseline{taskId:string;repos:{repoId:string;baseline:string;head:string}[];}
 /** tree holds exactly the submitted change on top of head; records made before it was stored do not have it. */
-export interface CandidateRepo{repoId:string;baseline:string;head:string;branch:string;tree?:string;entries:Entry[];}
+/** outside names the entries that lie outside the planned write scope of the task; the reviewer decides on them. */
+export interface CandidateRepo{repoId:string;baseline:string;head:string;branch:string;tree?:string;entries:Entry[];outside?:string[];}
 export interface FileChange{path:string;change:'ADDED'|'MODIFIED'|'DELETED';added:number|null;removed:number|null;binary:boolean;}
 export interface SubmittedChanges{taskId:string;submissionId?:string;available:boolean;reason?:string;repositories:{repoId:string;commit?:string;files:FileChange[]}[];}
 export interface Candidate{submissionId:string;taskId:string;status:'READY'|'BLOCKED';digest?:string;repos:CandidateRepo[];dependencySubmissions:{id:string;submissionId?:string}[];reason?:string;at:string;}
 export interface RepoDelivery{repoId:string;status:'PENDING'|'COMMITTED'|'PUSHED'|'BLOCKED'|'NO_CHANGES';headBefore?:string;tree?:string;commit?:string;remote?:string;branch?:string;reason?:string;stage?:'REF'|'INDEX'|'PUSH';}
 export interface DeliveryResult{submissionId:string;taskId:string;candidateDigest:string;commitMessage:string;status:'PENDING'|'RUNNING'|'PASS'|'BLOCKED';repositories:RepoDelivery[];reason?:string;operation?:{repoId:string;stage:string;startedAt:string};at:string;}
-/** Starts every message about files that no approved work may have written. */
+/** Starts every message about files that cannot be assigned to the task and therefore not be reviewed with it. */
 export const unexpectedPrefix='Files outside the approved scope were changed';
 const split0=(s:string)=>s.split('\0').filter(Boolean);
 const envBase=()=>{const env={...process.env,LC_ALL:'C',GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0'} as NodeJS.ProcessEnv;for(const k of ['GIT_INDEX_FILE','GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES'])delete env[k];return env;};
@@ -142,12 +143,12 @@ export class GitDelivery {
   }
   const o={...prior,parentId:parent,after,outsideChanges,endedAt:now()};this.save('git_observations',a.id,o);return o;
  }
- /** Files that a run of this task changed outside every approved scope and that are still changed. Work that ran at the same time explains its own files. */
+ /** Files that changed outside every approved scope during a run of this task and that are still changed. Work that ran at the same time explains its own files. */
  async unexpected(taskId:string):Promise<{repoId:string;path:string}[]>{
   const task=this.domain.get<Task>('task',taskId),found=new Map<string,{repoId:string;path:string}>();
   const tasks=this.domain.list<Task>('task').filter(t=>t.approved&&t.startedAt),kept=new Map(this.domain.db.prepare('SELECT repo_id,path,at FROM git_kept_changes').all().map(r=>[r.repo_id+' '+r.path,String(r.at)]));
   for(const o of this.observations(task.id))for(const x of o.outsideChanges??[]){
-   const ended=o.endedAt??o.at,explained=tasks.some(t=>(!['COMPLETED','CANCELLED'].includes(t.status)||(t.completedAt??t.cancelledAt??'')>=o.at)&&inScope(x.path,t.scope.writes.filter(w=>w.repoId===x.repoId).map(w=>w.path)));
+   const ended=o.endedAt??o.at,explained=tasks.some(t=>t.startedAt!<=ended&&(!['COMPLETED','CANCELLED'].includes(t.status)||(t.completedAt??t.cancelledAt??'')>=o.at)&&inScope(x.path,t.scope.writes.filter(w=>w.repoId===x.repoId).map(w=>w.path)));
    if(!explained&&!((kept.get(x.repoId+' '+x.path)??'')>=ended))found.set(x.repoId+' '+x.path,x);
   }
   if(!found.size)return [];
@@ -158,14 +159,32 @@ export class GitDelivery {
   }
   return [...found].filter(([key])=>changed.has(key)).map(([,x])=>x);
  }
+ /** Splits these files: `own` belong to the change of this task and are reviewed with it. `unclear` stop it, because another task may have written them or the task has no reviewed change in that repository. */
+ private async outside(taskId:string):Promise<{own:{repoId:string;path:string}[];unclear:{repoId:string;path:string}[]}>{
+  const task=this.domain.get<Task>('task',taskId),family=task.parentId??task.id,repos=new Set(task.scope.writes.map(w=>w.repoId));
+  const files=await this.unexpected(taskId),own:{repoId:string;path:string}[]=[],unclear:{repoId:string;path:string}[]=[];
+  if(!files.length)return {own,unclear};
+  const all=this.observations(),mine=all.filter(o=>o.taskId===taskId||o.parentId===taskId);
+  const others=all.filter(o=>!mine.includes(o)&&(o.parentId!==family||!!task.parentId));
+  for(const x of files){
+   const same=(f:{repoId:string;path:string})=>f.repoId===x.repoId&&f.path===x.path;
+   const runs=mine.filter(o=>o.outsideChanges?.some(same));
+   // Another run is ruled out when the file had already changed before it started, or was still unchanged when it ended.
+   const shared=others.some(o=>runs.some(r=>o.at<=(r.endedAt??r.at)&&(o.endedAt??'9')>=r.at)&&!o.before?.some(b=>b.repoId===x.repoId&&b.status.some(s=>s.path===x.path))&&(!o.endedAt||!!o.outsideChanges?.some(same)));
+   (repos.has(x.repoId)&&!shared?own:unclear).push(x);
+  }
+  return {own,unclear};
+ }
+ /** Returns the files outside the planned scope that are reviewed as part of this task. */
  async expectOnlyApproved(taskId:string){
-  const files=await this.unexpected(taskId);
+  const {own,unclear:files}=await this.outside(taskId);
   if(files.length)throw Error(unexpectedPrefix+': '+files.slice(0,10).map(f=>f.repoId+':'+f.path).join(', ')+(files.length>10?' and '+(files.length-10)+' more':''));
+  return own;
  }
  /** Owner decision: the named files stay as they are and do not belong to this task. A later run that changes them is reported again. */
  async keepUnexpected(taskId:string,reason:unknown){
   if(typeof reason!=='string'||!reason.trim())throw Error('reason is required');
-  const files=await this.unexpected(taskId),at=now();
+  const files=(await this.outside(taskId)).unclear,at=now();
   for(const f of files)this.domain.db.prepare('INSERT INTO git_kept_changes VALUES (?,?,?,?,?) ON CONFLICT(repo_id,path) DO UPDATE SET task_id=excluded.task_id,reason=excluded.reason,at=excluded.at').run(f.repoId,f.path,taskId,reason,at);
   return {taskId,kept:files};
  }
@@ -190,6 +209,7 @@ export class GitDelivery {
   const parent=t.parentId?this.domain.get<Task>('task',t.parentId):undefined;
   return [...new Set([...t.dependencies,...(parent?.dependencies??[])])].sort().map(id=>{const dep=this.domain.get<Task>('task',id);if(dep.status!=='COMPLETED')throw Error('Dependency no longer accepted: '+id);return {id,submissionId:dep.submissionId};});
  }
+ private candidateWrites(task:Task,c:Candidate){return [...task.scope.writes,...c.repos.flatMap(r=>(r.outside??[]).map(path=>({repoId:r.repoId,path})))];}
  private protect(owner:string,task:Task,writes=task.scope.writes){
   const conflicts=this.reservations.acquire({attemptId:owner,writes,resources:[]});
   if(conflicts.length)throw Error('Git evidence waiting for conflicting write reservation: '+conflicts[0]?.attemptId);
@@ -200,21 +220,22 @@ export class GitDelivery {
   if(task.status!=='IN_REVIEW'||task.submissionId!==submissionId)throw Error('Current submitted candidate required');
   const record:Candidate={submissionId,taskId,status:'BLOCKED',repos:[],dependencySubmissions:[],at:now()};
   try{
-   this.protect(owner,task);
-   await this.expectOnlyApproved(taskId);
+   const own=await this.expectOnlyApproved(taskId);
+   this.protect(owner,task,[...task.scope.writes,...own]);
    const baseline=this.get<Baseline>('git_baselines',parent);
    if(task.scope.writes.length&&!baseline)throw Error('Pre-attempt approved source baseline missing');
    for(const {repo,roots} of this.scoped(task)){
     const head=await this.head(repo),branch=await this.branch(repo),b=baseline?.repos.find(x=>x.repoId===repo.id);
     if(!b)throw Error('Approved repository baseline missing: '+repo.id);
     await this.approvedBaseline(repo,head);
-    const entries=(await this.status(repo)).filter(s=>inScope(s.path,roots));
+    const outside=own.filter(x=>x.repoId===repo.id).map(x=>x.path).sort();
+    const entries=(await this.status(repo)).filter(s=>inScope(s.path,[...roots,...outside]));
     if(entries.some(e=>e.status[0]!==' '&&e.status[0]!=='?'))throw Error('Staged changes overlap candidate scope; settle staging before review: '+repo.id);
     const result=await this.tree(repo,head,entries.map(x=>x.path));
-    record.repos.push({repoId:repo.id,baseline:b.baseline,head,branch,tree:result.tree,entries:result.entries});
+    record.repos.push({repoId:repo.id,baseline:b.baseline,head,branch,tree:result.tree,entries:result.entries,...(outside.length?{outside}:{})});
    }
    record.dependencySubmissions=this.deps(task);
-   record.digest=digest({taskId,repos:record.repos.map(({repoId,baseline,branch,entries})=>({repoId,baseline,branch,entries})),prerequisites:record.dependencySubmissions});
+   record.digest=digest({taskId,repos:record.repos.map(({repoId,baseline,branch,entries,outside})=>({repoId,baseline,branch,entries,outside})),prerequisites:record.dependencySubmissions});
    record.status='READY';
   }catch(e){record.reason=e instanceof Error?e.message:String(e);}
   finally{this.reservations.release(owner);this.save('git_candidates',submissionId,record);}
@@ -267,13 +288,13 @@ export class GitDelivery {
  async verifyCandidate(taskId:string,submissionId:string):Promise<void>{
   const task=this.domain.get<Task>('task',taskId),c=this.candidate(submissionId),owner='candidate:'+submissionId;
   if(task.status!=='IN_REVIEW'||task.submissionId!==submissionId||!c||c.status!=='READY')throw Error('Current captured candidate required');
-  this.protect(owner,task);
+  this.protect(owner,task,this.candidateWrites(task,c));
   try{
    if(JSON.stringify(this.deps(task))!==JSON.stringify(c.dependencySubmissions))throw Error('Relevant prerequisite submission changed; candidate stale');
    for(const cr of c.repos){
     const repo=this.config(cr.repoId),head=await this.head(repo),branch=await this.branch(repo);
     await this.approvedBaseline(repo,head);
-    const current=await this.currentEntries(repo,head,this.scoped(task).find(x=>x.repo.id===repo.id)!.roots);
+    const current=await this.currentEntries(repo,head,[...this.scoped(task).find(x=>x.repo.id===repo.id)!.roots,...(cr.outside??[])]);
     if(branch!==cr.branch||JSON.stringify(current.entries)!==JSON.stringify(cr.entries))throw Error('Reviewed candidate stale in '+repo.id+'; re-review affected changes');
    }
   }finally{this.reservations.release(owner);}
@@ -302,7 +323,7 @@ export class GitDelivery {
   this.active.add(submissionId);
   try{
    // Protect all approved writes while recomputing file set, including newly added paths.
-   this.protect(owner,task);
+   this.protect(owner,task,this.candidateWrites(task,candidate));
    record.status='RUNNING';delete record.reason;this.save('git_deliveries',submissionId,record);
    for(const cr of candidate.repos){
     const rr=record.repositories.find(r=>r.repoId===cr.repoId)!;
@@ -329,7 +350,7 @@ export class GitDelivery {
   if(repo.git.autoPush&&(!repo.git.remote||repo.git.remote.startsWith('-')))throw Error('Approved remote required before delivery');
   if(repo.git.autoPush&&repo.git.pushTriggersProduction&&cr.entries.length)throw Error('Automatic push triggers production; explicit release and target authorization required');
   if(branch!==cr.branch||rr.commit&&(rr.branch!==branch||rr.remote!==repo.git.remote))throw Error('Approved delivery target changed; inspect before retry');
-  const roots=this.scoped(task).find(x=>x.repo.id===repo.id)!.roots;
+  const roots=[...this.scoped(task).find(x=>x.repo.id===repo.id)!.roots,...(cr.outside??[])];
   if(!rr.commit||head===rr.headBefore){
    await this.approvedBaseline(repo,head);
    const current=await this.currentEntries(repo,head,roots);

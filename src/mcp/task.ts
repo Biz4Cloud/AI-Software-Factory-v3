@@ -3,7 +3,7 @@ import type { IncomingMessage,ServerResponse } from 'node:http';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema,ListToolsRequestSchema,type Tool } from '@modelcontextprotocol/sdk/types.js';
-import { type Attempt,type Submission,type Task } from '../domain/index.js';
+import { outsideScope,type Attempt,type Submission,type Task } from '../domain/index.js';
 import { Scheduler } from '../engine/scheduler.js';
 import type { ExternalIntegration } from '../engine/external.js';
 
@@ -79,12 +79,14 @@ export class TaskMcp{
    case 'read_work':{
     const task=a.taskId?d.get<Task>('task',a.taskId):undefined;
     const project=this.scheduler.project.get();
+    const outside=task?.submissionId?outsideScope(d.get<Submission>('submission',task.submissionId)):[];
     return {attempt:a,workflow:d.execute('workflow.get',{id:a.workflowId}),task,intent:this.scheduler.intent(a),
       project:{id:project.id,name:project.name,repositories:project.repositories,services:project.services,language:project.language},
       profiles:project.profiles.filter(x=>x.enabled).map(({id,name,role,description})=>({id,name,role,description})),
       decisions:d.execute('decision.list',{workflowId:a.workflowId}),
       conversation:d.execute('conversation.list',{workflowId:a.workflowId}),
       productionReleases:task&&writing(a)?this.external?.releases(task.id)??[]:[],
+      ...(outside.length?{filesOutsideScope:outside}:{}),
       submissions:task?d.execute('submission.list',{taskId:task.id}):[],
       issues:this.scheduler.issues().filter(i=>i.attemptId===a.id),
       reports:task?this.scheduler.reports().filter(r=>r.taskId===task.id):this.scheduler.reports().filter(r=>r.workflowId===a.workflowId)};
@@ -108,6 +110,9 @@ export class TaskMcp{
     const sub=this.currentSubmission(task,p);
     if(sub.candidateDigest&&p.candidateDigest!==sub.candidateDigest)throw Error('candidateDigest must be the exact digest of the candidate you reviewed; copy it from the current submission in read_work');
     if(sub.candidateDigest&&p.result==='PASS'&&!p.commitMessage)throw Error('commitMessage is required to approve a source candidate');
+    const outside=outsideScope(sub),findings=typeof p.findings==='string'?p.findings:JSON.stringify(p.findings??'');
+    const unjudged=outside.filter(f=>!findings.includes(f.path));
+    if(p.result==='PASS'&&unjudged.length)throw Error('These files lie outside the planned scope. Name each one in findings and say why the task needs it, or return the result with FAIL: '+unjudged.map(f=>f.path).join(', '));
     return this.scheduler.report(a,'review',p);}
    case 'submit_check':{const task=d.get<Task>('task',a.taskId!);this.currentSubmission(task,p);this.knownCriterion(task,p.criterionId);return this.scheduler.report(a,'check',p);}
    default:throw Error('Unknown Task MCP operation');

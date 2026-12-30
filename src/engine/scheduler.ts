@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Domain, type Attempt, type Task, type Workflow, type AttemptKind, type Submission, type Check, type Review, type Decision } from '../domain/index.js';
+import { Domain, outsideScope, type Attempt, type Task, type Workflow, type AttemptKind, type Submission, type Check, type Review, type Decision } from '../domain/index.js';
 import { type ProjectConfigStore } from '../project/config.js';
 import { Reservations, conflicting, normalizePath, type Reservation, type WritePath } from './reservations.js';
 
@@ -133,7 +133,7 @@ export class Scheduler {
    return !!t&&[...t.dependencies,...(t.parentId?all.get(t.parentId)?.dependencies??[]:[])].some(d=>waitsForThis(d,seen));
   };
   return [...all.values()].filter(t=>t.status==='IN_REVIEW'&&live.has(t.workflowId)&&!own.has(t.id)&&t.parentId!==task.id&&t.scope.writes.length&&!waitsForThis(t.id))
-   .flatMap(t=>conflicting({attemptId:'',writes,resources:[]},[{attemptId:t.id,writes:t.scope.writes,resources:[]}]).slice(0,1).map(c=>({taskId:t.id,subject:c.subject})));
+   .flatMap(t=>conflicting({attemptId:'',writes,resources:[]},[{attemptId:t.id,writes:[...t.scope.writes,...outsideScope(t.submissionId?this.domain.get<Submission>('submission',t.submissionId):undefined)],resources:[]}]).slice(0,1).map(c=>({taskId:t.id,subject:c.subject})));
  }
  /** Returns newly admitted attempts; caller immediately starts supervised processes. */
  admit():Attempt[]{

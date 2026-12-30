@@ -42,6 +42,11 @@ export interface Check extends RecordBase { taskId: string; submissionId: string
 export interface Review extends RecordBase { taskId: string; submissionId: string; attemptId: string; result: Result; findings?: unknown; candidateDigest?: string; commitMessage?: string }
 export interface Delivery extends RecordBase { taskId: string; submissionId: string; result: Result; details?: unknown }
 export interface Eligibility { id: string; state: 'READY' | 'WAITING' | 'RUNNING' | 'BLOCKED' | 'TERMINAL'; reasons: { code: string; detail?: string }[] }
+/** Files of the captured change that lie outside the planned write scope; the independent review decides on them. */
+export function outsideScope(s?: Submission): { repoId: string; path: string }[] {
+  const repositories = (s?.changes as { repositories?: unknown } | undefined)?.repositories;
+  return !s?.candidateDigest || !Array.isArray(repositories) ? [] : (repositories as { repoId: string; outside?: string[] }[]).flatMap(r => (r.outside ?? []).map(path => ({ repoId: r.repoId, path })));
+}
 class DomainError extends Error { constructor(readonly code: string, message: string) { super(message); this.name = 'DomainError'; } }
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
 function obj(value: unknown): Input { if (!value || typeof value !== 'object' || Array.isArray(value)) fail('INVALID_INPUT', 'Expected an object'); return value as Input; }

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Domain } from '../dist/domain/index.js';
+import { Domain, outsideScope } from '../dist/domain/index.js';
 import { Reservations } from '../dist/engine/reservations.js';
 import { GitDelivery } from '../dist/delivery/git.js';
 
@@ -203,18 +203,43 @@ test('a held index lock delays a delivery, and one that lasted can be finished a
   assert.equal(result.status,'PASS',result.reason);assert.equal(git(path,'status','--porcelain'),'');assert.equal(git(path,'log','--format=%s').split('\n').length,3);
 });
 
-test('a file changed outside the approved scope stops the submission until it is corrected or the owner keeps it',async t=>{
-  const f=fixture(t),{path}=f.repositories[0],a=await f.start();
+test('a file changed outside the planned scope is reviewed and committed with the task, and leaves it when it is undone',async t=>{
+  const f=fixture(t),{path}=f.repositories[0],finish=async a=>{await f.delivery.afterAttempt(a);f.cmd('attempt.finish',{id:a.id,outcome:'SUCCEEDED'});};
+  let a=await f.start();writeFileSync(join(path,'src','app.txt'),'done\n');writeFileSync(join(path,'other.txt'),'needed\n');await finish(a);
+  const first=f.cmd('task.submit',{id:'work',outcome:'Done'}),sent=await f.delivery.capture('work',first.id);
+  assert.equal(sent.status,'READY',sent.reason);assert.deepEqual(sent.repos[0].outside,['other.txt']);
+  // Sent back by the review: the correction does not touch the file again, and it still belongs to the change.
+  f.cmd('task.candidate',{id:'work',submissionId:first.id,candidateDigest:sent.digest,changes:{repositories:sent.repos}});
+  assert.deepEqual(outsideScope(f.domain.get('submission',first.id)),[{repoId:'repo0',path:'other.txt'}]);
+  f.review(first,sent,'FAIL');a=await f.start();writeFileSync(join(path,'src','app.txt'),'corrected\n');
+  const {submission,candidate,approval}=await f.submit(a);
+  assert.deepEqual(candidate.repos[0].entries.map(e=>e.path),['other.txt','src/app.txt']);
+  // A change after the review makes the reviewed result stale, as for every other file.
+  writeFileSync(join(path,'other.txt'),'later\n');await assert.rejects(f.delivery.verifyCandidate('work',submission.id),/stale/);
+  writeFileSync(join(path,'other.txt'),'needed\n');await f.delivery.verifyCandidate('work',submission.id);
+  const result=await f.delivery.deliver('work',submission.id,approval);assert.equal(result.status,'PASS',result.reason);
+  assert.deepEqual(git(path,'diff-tree','--no-commit-id','--name-only','-r','HEAD').split('\n'),['other.txt','src/app.txt']);assert.equal(git(path,'status','--porcelain'),'');
+  f.cmd('task.reopen',{id:'work',reason:'Again'});a=await f.start();writeFileSync(join(path,'src','app.txt'),'again\n');writeFileSync(join(path,'other.txt'),'mistake\n');await finish(a);
+  git(path,'checkout','--','other.txt');const last=f.cmd('task.submit',{id:'work',outcome:'Undone'}),c=await f.delivery.capture('work',last.id);
+  assert.equal(c.status,'READY',c.reason);assert.equal(c.repos[0].outside,undefined);assert.deepEqual(c.repos[0].entries.map(e=>e.path),['src/app.txt']);
+});
+
+test('a file outside the planned scope that another task may have changed stops the submission until the owner keeps it',async t=>{
+  const f=fixture(t),{path}=f.repositories[0];
+  const side=(id,write)=>{f.cmd('task.create',{id,workflowId:'plan',title:id,description:id,scope:{writes:[{repoId:'repo0',path:write}]},deliverables:['x'],acceptanceCriteria:[{id:'a',description:'x'}],executionMode:'DIRECT',primaryAgent:'developer'});f.cmd('workflow.approve',{id:'plan',taskIds:[id]});};
+  side('side','docs');
+  const run=async id=>{const x=f.cmd('attempt.create',{workflowId:'plan',taskId:id,kind:'implementation',profileId:'developer'});f.cmd('attempt.start',{id:x.id});await f.delivery.beforeAttempt(x);return x;};
+  const a=await f.start(),b=await run('side');
   writeFileSync(join(path,'src','app.txt'),'done\n');writeFileSync(join(path,'other.txt'),'surprise\n');
   await f.delivery.afterAttempt(a);f.cmd('attempt.finish',{id:a.id,outcome:'SUCCEEDED'});
-  const s=f.cmd('task.submit',{id:'work',outcome:'Done'}),capture=()=>f.delivery.capture('work',s.id);
-  assert.equal((await capture()).reason,'Files outside the approved scope were changed: repo0:other.txt');
-  // Approved work that ran at the same time explains its own files.
-  const other=f.cmd('task.create',{id:'side',workflowId:'plan',title:'Side',description:'Side',scope:{writes:[{repoId:'repo0',path:'other.txt'}]},deliverables:['x'],acceptanceCriteria:[{id:'a',description:'x'}],executionMode:'DIRECT',primaryAgent:'developer'});
-  f.cmd('workflow.approve',{id:'plan',taskIds:[other.id]});f.cmd('task.start',{id:'side'});assert.deepEqual(await f.delivery.unexpected('work'),[]);
-  f.db.prepare("DELETE FROM domain_records WHERE id='side'").run();assert.equal((await f.delivery.unexpected('work')).length,1);
+  const s=f.cmd('task.submit',{id:'work',outcome:'Done'}),capture=()=>f.delivery.capture('work',s.id),reason='Files outside the approved scope were changed: repo0:other.txt';
+  assert.equal((await capture()).reason,reason);
+  await f.delivery.afterAttempt(b);f.cmd('attempt.finish',{id:b.id,outcome:'SUCCEEDED'});assert.equal((await capture()).reason,reason);
+  // Approved work that starts later cannot explain the file; work that ran at the same time and may write it does.
+  side('later','other.txt');f.cmd('task.start',{id:'later'});assert.equal((await f.delivery.unexpected('work')).length,1);
+  f.db.prepare("UPDATE domain_records SET body=json_set(body,'$.startedAt','2000-01-01T00:00:00.000Z') WHERE id='later'").run();assert.deepEqual(await f.delivery.unexpected('work'),[]);
+  f.db.prepare("DELETE FROM domain_records WHERE id='later'").run();
   await assert.rejects(f.delivery.keepUnexpected('work',' '),/reason/);
   assert.deepEqual((await f.delivery.keepUnexpected('work','Generated file')).kept,[{repoId:'repo0',path:'other.txt'}]);
   const c=await capture();assert.equal(c.status,'READY',c.reason);assert.deepEqual(c.repos[0].entries.map(e=>e.path),['src/app.txt']);
-  f.db.exec('DELETE FROM git_kept_changes');git(path,'checkout','--','other.txt');assert.deepEqual(await f.delivery.unexpected('work'),[]);
 });
